@@ -1,0 +1,21 @@
+:host { display: block; min-width: 0; padding: 0 8px 8px; }
+.grid-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding: 5px 0; }
+.grid-tools button { padding: 4px 7px; background: var(--surface-raised); color: var(--text); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; font: inherit; }
+.grid-tools button:hover:not(:disabled) { background: var(--hover); }
+.grid-tools button:disabled { opacity: .5; cursor: default; }
+.grid-tools .accent { background: var(--accent-surface); color: var(--accent); }
+.identity, .grid-status { color: var(--muted); }
+.grid-status { margin: 4px 0; }
+.result-grid { display: block; width: 100%; height: clamp(230px, 32vh, 370px); }
+dialog { width: min(550px,calc(100vw - 30px)); max-height: calc(100vh - 30px); color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 7px; }
+dialog::backdrop { background: #070b16a0; }
+dialog h2 { margin: 0 0 8px; font-size: 16px; }
+.change-list { max-height: 45vh; overflow: auto; padding-inline-start: 21px; }
+.change-list li { padding: 4px; border-bottom: 1px solid var(--border); }
+dl { display: grid; grid-template-columns: minmax(90px,1fr) 3fr; gap: 2px 8px; margin: 6px 0; }
+dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+del { margin-inline-end: 7px; color: var(--negative); }
+ins { color: var(--positive); }
+
+form > label { display: grid; gap: 4px; margin-block: 8px; }
+form input, form select { font: inherit; color: var(--text); background: var(--editor); border: 1px solid var(--border); border-radius: 4px; padding: 4px; }

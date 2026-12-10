@@ -1,0 +1,30 @@
+# Manual de usuario de SQL Studio
+
+## Conecta y abre un editor
+
+1. Abre **Explorador → Conexiones**, agrega un perfil y usa **Configurar cliente…** si necesitas seleccionar Oracle Instant Client.
+2. Después de probar y guardar el perfil, abre su menú y elige **Conectar**. Selecciona la sesión en **Objetos**. Marca como **Producción** los perfiles que apuntan a ese entorno.
+3. Abre **Nueva consulta** y escribe SQL. Usa **Ejecutar** para la selección o la sentencia bajo el cursor y **Ejecutar script** para todo el contenido. Completa los parámetros bind cuando aparezca el formulario.
+4. Revisa **Resultados** y **Mensajes**. Usa **Cancelar ejecución** para detener un script y **COMMIT** o **ROLLBACK** para resolver los cambios pendientes de su sesión. Oracle puede confirmar implícitamente una transacción al ejecutar DDL.
+
+## Explora objetos y desarrolla PL/SQL
+
+En **Objetos**, expande un esquema para explorar tablas, vistas, paquetes, procedimientos y otros objetos. Desde su menú puedes describir el objeto y generar su DDL si la sesión tiene permiso. **Herramientas → Búsqueda global** busca por nombre o por línea en el código fuente visible.
+
+En un programa PL/SQL, abre el código desde el menú del objeto. Los paquetes ofrecen pestañas independientes para la especificación y el cuerpo. Pulsa **Compilar objeto** y selecciona un diagnóstico para ir a su línea y columna. Con **Ejecutar procedimiento…** puedes proporcionar parámetros escalares IN e IN OUT y revisar los valores OUT.
+
+## Edita datos y transfiere archivos
+
+Para editar datos, abre una tabla verificable con clave primaria o ROWID desde **Objetos**. Puedes agregar filas, editar celdas, pegar datos tabulados o marcar filas para eliminar. **Previsualizar cambios** muestra el lote y **Confirmar y aplicar** lo ejecuta en la transacción de la sesión.
+
+**Archivo → Importar Excel o CSV** permite asignar columnas, validar filas y elegir la política de importación. Revisa los errores antes de confirmar y decide si haces COMMIT o ROLLBACK. Desde la grilla, **Exportar** guarda los datos disponibles o seleccionados en Excel, CSV, JSON e INSERT, o genera un CREATE TABLE a partir de los metadatos visibles.
+
+## Usa las herramientas y recupera tu trabajo
+
+- **Explain Plan** estima el plan para la sentencia actual. **DBMS_OUTPUT** muestra los mensajes del código PL/SQL si activas la captura antes de ejecutarlo.
+- **Historial SQL** y **Consultas favoritas** permiten abrir consultas en pestañas nuevas. Pausa el historial antes de ejecutar SQL con literales sensibles.
+- **Comparar estructuras** lista diferencias entre dos tablas. **Monitor de sesiones** requiere acceso a `SYS.V_$SESSION`.
+- Usa **Ver** para controlar los paneles y el tema. En **Edición → Atajos de teclado** puedes personalizar las combinaciones. SQL Studio recupera la distribución y los borradores.
+- Si aparece **Sesión perdida**, usa **Reconectar**. Comprueba qué ocurrió con la última operación de Oracle antes de repetirla.
+
+Consulta la [guía de instalación](instalacion.md) para los requisitos, la configuración de Oracle y el directorio que conserva los datos.

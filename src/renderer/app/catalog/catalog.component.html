@@ -1,0 +1,257 @@
+<section class="catalog" aria-labelledby="catalog-heading">
+  <div class="section-heading">
+    <h3 id="catalog-heading">Objetos</h3>
+    <button class="icon-button" type="button" aria-label="Actualizar objetos" title="Actualizar objetos"
+      [disabled]="!selectedId()" (click)="refresh()">
+      <lucide-icon name="refresh-cw" [size]="15" aria-hidden="true" />
+    </button>
+  </div>
+
+  @if (connections().length) {
+    <label class="connection-select">
+      <span>Sesión</span>
+      <select [value]="selectedId()" #connection (change)="selectConnection(connection.value)">
+        @if (!selectedId()) { <option value="" selected disabled>Selecciona una sesión</option> }
+        @for (profile of connections(); track profile.id) {
+          <option [value]="profile.id" [selected]="profile.id === selectedId()">{{ profile.name }}{{ profile.production ? ' · PRODUCCIÓN' : '' }}</option>
+        }
+      </select>
+    </label>
+  }
+  @if (selectedId()) {
+    <form class="catalog-search" (submit)="$event.preventDefault(); find(term.value)">
+      <input #term type="search" maxlength="128" placeholder="Buscar objetos" aria-label="Buscar objetos"
+        [value]="searchTerm()" (search)="!term.value && find('')" />
+      <button class="icon-button" type="submit" aria-label="Buscar en los esquemas visibles" title="Buscar">
+        <lucide-icon name="search" [size]="15" aria-hidden="true" />
+      </button>
+      @if (searchTerm()) {
+        <button class="icon-button" type="button" aria-label="Limpiar búsqueda" title="Limpiar búsqueda"
+          (click)="term.value = ''; find('')">
+          <lucide-icon name="x" [size]="15" aria-hidden="true" />
+        </button>
+      }
+    </form>
+
+    @if (searchTerm()) {
+      @let page = searchPage();
+      <ul class="nodes" aria-label="Resultados de búsqueda">
+        @for (object of page.items; track objectKey(object)) {
+          <li><ng-container [ngTemplateOutlet]="objectRow"
+            [ngTemplateOutletContext]="{ $implicit: object, showOwner: true }" /></li>
+        }
+      </ul>
+      @if (page.loading) { <p class="hint" role="status">Buscando objetos…</p> }
+      @else if (page.error) {
+        <p class="error" role="alert">{{ page.error }}</p>
+        <button class="more" type="button" (click)="moreSearch()">Reintentar</button>
+      } @else if (page.nextOffset !== null) {
+        <button class="more" type="button" (click)="moreSearch()">Más resultados</button>
+      } @else if (!page.items.length) {
+        <p class="hint">Sin coincidencias.</p>
+      }
+    } @else {
+      @let schemaPage = schemas();
+      <ul class="nodes" aria-label="Esquemas de Oracle">
+        @for (owner of schemaPage.items; track owner) {
+          @let expanded = expandedSchemas().has(owner);
+          <li>
+            <button class="node schema" type="button" [attr.aria-expanded]="expanded" (click)="toggleSchema(owner)">
+              <lucide-icon [name]="expanded ? 'chevron-down' : 'chevron-right'" [size]="13" aria-hidden="true" />
+              <lucide-icon name="database" [size]="14" aria-hidden="true" />
+              <span [title]="owner">{{ owner }}</span>
+            </button>
+            @if (expanded) {
+              <ul class="nodes children" [attr.aria-label]="'Categorías de ' + owner">
+                @for (category of categories; track category.kind) {
+                  @let open = expandedCategories().has(categoryKey(owner, category.kind));
+                  <li>
+                    <div class="row" (contextmenu)="contextMenu($event, categoryActions)">
+                      <button class="node" type="button" [attr.aria-expanded]="open" (click)="toggleCategory(owner, category.kind)">
+                        <lucide-icon [name]="open ? 'chevron-down' : 'chevron-right'" [size]="13" aria-hidden="true" />
+                        <lucide-icon [name]="category.icon" [size]="14" aria-hidden="true" />
+                        <span>{{ category.label }}</span>
+                      </button>
+                      <button class="icon-button actions" type="button" [title]="'Acciones de ' + category.label"
+                        [attr.aria-label]="'Acciones de ' + category.label" [matMenuTriggerFor]="categoryMenu"
+                        #categoryActions="matMenuTrigger">
+                        <lucide-icon name="ellipsis" [size]="14" aria-hidden="true" />
+                      </button>
+                      <mat-menu #categoryMenu="matMenu">
+                        <button mat-menu-item (click)="refreshCategory(owner, category.kind)">Actualizar categoría</button>
+                      </mat-menu>
+                    </div>
+                    @if (open) {
+                      @let branchPage = branch(owner, category.kind)();
+                      <ul class="nodes children" [attr.aria-label]="category.label + ' de ' + owner">
+                        @for (object of branchPage.items; track objectKey(object)) {
+                          <li><ng-container [ngTemplateOutlet]="objectRow"
+                            [ngTemplateOutletContext]="{ $implicit: object, showOwner: false }" /></li>
+                        }
+                      </ul>
+                      @if (branchPage.loading) { <p class="hint child-status" role="status">Cargando…</p> }
+                      @else if (branchPage.error) {
+                        <p class="error child-status" role="alert">{{ branchPage.error }}</p>
+                        <button class="more child-status" type="button" (click)="moreObjects(owner, category.kind)">Reintentar</button>
+                      } @else if (branchPage.nextOffset !== null) {
+                        <button class="more child-status" type="button" (click)="moreObjects(owner, category.kind)">Más objetos</button>
+                      } @else if (!branchPage.items.length) {
+                        <p class="hint child-status">Sin objetos visibles.</p>
+                      }
+                    }
+                  </li>
+                }
+              </ul>
+            }
+          </li>
+        }
+      </ul>
+      @if (schemaPage.loading) { <p class="hint" role="status">Cargando esquemas…</p> }
+      @else if (schemaPage.error) {
+        <p class="error" role="alert">{{ schemaPage.error }}</p>
+        <button class="more" type="button" (click)="moreSchemas()">Reintentar</button>
+      } @else if (schemaPage.nextOffset !== null) {
+        <button class="more" type="button" (click)="moreSchemas()">Más esquemas</button>
+      } @else if (!schemaPage.items.length) {
+        <p class="hint">Sin esquemas visibles.</p>
+      }
+    }
+  } @else {
+    <p class="hint">Conecta una sesión para explorar sus esquemas.</p>
+  }
+</section>
+
+<ng-template #objectRow let-object let-showOwner="showOwner">
+  <div class="row" (contextmenu)="contextMenu($event, objectActions)">
+    <button class="node object" type="button" (click)="inspect(object, 'description')"
+      [title]="object.owner + '.' + object.name">
+      <lucide-icon name="code-2" [size]="14" aria-hidden="true" />
+      <span>
+        <span class="object-name">{{ object.name }}</span>
+        @if (showOwner) { <span class="object-path">{{ object.owner }} · {{ kindLabel(object.kind) }}</span> }
+      </span>
+    </button>
+    <button class="icon-button actions" type="button" [attr.aria-label]="'Acciones de ' + object.name"
+      [title]="'Acciones de ' + object.name" [matMenuTriggerFor]="objectMenu" #objectActions="matMenuTrigger">
+      <lucide-icon name="ellipsis" [size]="14" aria-hidden="true" />
+    </button>
+    <mat-menu #objectMenu="matMenu">
+      <button mat-menu-item (click)="inspect(object, 'description')">Describir objeto</button>
+      <button mat-menu-item (click)="inspect(object, 'ddl')">Generar DDL</button>
+      @if (isPlsqlKind(object.kind)) {
+        <button mat-menu-item (click)="editPlsql(object)">{{ object.kind === 'PACKAGE' ? 'Editar especificación' : 'Editar código PL/SQL' }}</button>
+        @if (object.kind === 'PACKAGE') {
+          <button mat-menu-item (click)="editPlsql(object, true)">Editar cuerpo del paquete</button>
+        }
+        @if (object.kind === 'PROCEDURE' || object.kind === 'PACKAGE') {
+          <button mat-menu-item (click)="callProcedure(object)">Ejecutar procedimiento…</button>
+        }
+      }
+      @if (object.kind === 'TABLE') {
+        <button mat-menu-item (click)="openTable.emit({ profile: selectedId(), table: { owner: object.owner, name: object.name } })">
+          Editar datos de la tabla
+        </button>
+        <button mat-menu-item (click)="importTable.emit({ profile: selectedId(), table: { owner: object.owner, name: object.name } })">Importar registros…</button>
+      }
+    </mat-menu>
+  </div>
+</ng-template>
+
+<dialog #inspectionDialog aria-labelledby="inspection-title" (cancel)="$event.preventDefault(); closeInspection()">
+  @if (inspection(); as item) {
+    <header class="inspection-heading">
+      <lucide-icon name="code-2" [size]="20" aria-hidden="true" />
+      <div>
+        <h2 id="inspection-title">{{ item.object.owner }}.{{ item.object.name }}</h2>
+        <p>{{ item.mode === 'ddl' ? 'DDL' : kindLabel(item.object.kind) }} · {{ item.description?.object?.status ?? item.object.status }}</p>
+      </div>
+      <button class="icon-button" type="button" aria-label="Cerrar descripción" (click)="closeInspection()">
+        <lucide-icon name="x" [size]="17" aria-hidden="true" />
+      </button>
+    </header>
+
+    <div class="inspection-body">
+      @let details = item.description;
+      @if (item.error) {
+        <p class="error" role="alert">{{ item.error }}</p>
+      } @else if (item.ddl !== undefined) {
+        <textarea class="ddl" aria-label="DDL generado" readonly spellcheck="false" [value]="item.ddl"></textarea>
+      } @else if (details) {
+        @if (details.object.kind === 'TABLE' || details.object.kind === 'VIEW') {
+          <section aria-labelledby="columns-heading">
+            <h3 id="columns-heading">Columnas</h3>
+            @if (details.columns.length) {
+              <div class="table-scroll"><table>
+                <thead><tr><th>Nombre</th><th>Tipo</th><th>Admite nulos</th></tr></thead>
+                <tbody>
+                  @for (column of details.columns; track column.name) {
+                    <tr><td>{{ column.name }}</td><td>{{ columnType(column) }}</td><td>{{ column.nullable === 'Y' ? 'Sí' : 'No' }}</td></tr>
+                  }
+                </tbody>
+              </table></div>
+            } @else { <p class="hint">Sin columnas visibles.</p> }
+          </section>
+          <section aria-labelledby="constraints-heading">
+            <h3 id="constraints-heading">Restricciones</h3>
+            @if (details.constraints.length) {
+              <div class="table-scroll"><table>
+                <thead><tr><th>Nombre</th><th>Tipo</th><th>Estado</th><th>Columna</th><th>Referencia</th></tr></thead>
+                <tbody>
+                  @for (constraint of details.constraints; track $index) {
+                    <tr>
+                      <td>{{ constraint.name }}</td><td>{{ constraintType(constraint.type) }}</td>
+                      <td>{{ constraint.status }}</td><td>{{ constraint.column ?? '—' }}</td>
+                      <td>
+                        @if (constraint.referencedOwner) {
+                          {{ constraint.referencedOwner }}.{{ constraint.referencedTable ?? constraint.referencedKey }}
+                          @if (constraint.referencedColumn) { ({{ constraint.referencedColumn }}) }
+                        } @else { — }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table></div>
+            } @else { <p class="hint">Sin restricciones visibles.</p> }
+          </section>
+        }
+        @if (details.object.kind === 'TABLE' || details.object.kind === 'INDEX') {
+          <section aria-labelledby="indexes-heading">
+            <h3 id="indexes-heading">Índices</h3>
+            @if (details.indexes.length) {
+              <div class="table-scroll"><table>
+                <thead><tr><th>Índice</th><th>Tabla</th><th>Tipo</th><th>Unicidad</th><th>Columna</th><th>Orden</th></tr></thead>
+                <tbody>
+                  @for (index of details.indexes; track $index) {
+                    <tr>
+                      <td>{{ index.owner }}.{{ index.name }}</td><td>{{ index.tableOwner }}.{{ index.tableName }}</td>
+                      <td>{{ index.type }}</td><td>{{ index.uniqueness }}</td>
+                      <td>{{ index.column ?? '—' }}</td><td>{{ index.direction ?? '—' }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table></div>
+            } @else { <p class="hint">Sin índices visibles.</p> }
+          </section>
+        }
+        @if (details.object.kind !== 'TABLE' && details.object.kind !== 'VIEW' && details.object.kind !== 'INDEX') {
+          <dl class="object-info">
+            <div><dt>Esquema</dt><dd>{{ details.object.owner }}</dd></div>
+            <div><dt>Tipo</dt><dd>{{ details.object.kind }}</dd></div>
+            <div><dt>Estado</dt><dd>{{ details.object.status }}</dd></div>
+          </dl>
+        }
+      } @else {
+        <p class="hint" role="status">Consultando el diccionario de Oracle…</p>
+      }
+    </div>
+
+    <footer class="inspection-actions">
+      @if (item.mode === 'description') {
+        <button type="button" (click)="inspect(item.object, 'ddl')">Generar DDL</button>
+      } @else if (item.ddl !== undefined) {
+        <button class="accent" type="button" (click)="sendDdl(item.ddl)">Abrir en editor SQL</button>
+      }
+      <button type="button" (click)="closeInspection()">Cerrar</button>
+    </footer>
+  }
+</dialog>

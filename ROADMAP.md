@@ -1,0 +1,16 @@
+# Hoja de ruta de SQL Studio
+
+| Fase | Entrega |
+| --- | --- |
+| 1. Arquitectura y configuración · Completada | Electron, Angular 18 standalone, TypeScript, separación Main/Preload/Renderer, IPC seguro, compilación y prueba de arranque. |
+| 2. Interfaz principal · Completada | Menús, barra de herramientas, explorador, pestañas SQL, resultados y barra de estado. Temas claro y oscuro, tamaños y visibilidad de paneles persistentes, y restauración de la ventana. |
+| 3. Gestión de conexiones · Implementada | Perfiles Oracle, Oracle Client Thick, SID, Service Name, sesiones independientes y credenciales cifradas con el almacén del sistema. Validación con Oracle real pendiente. |
+| 4. Explorador de objetos · Implementada | Árbol de esquemas con nueve tipos de objeto, carga bajo demanda, búsqueda, actualización, descripción de columnas, restricciones e índices, y DDL sujeto a permisos. Validación con Oracle real pendiente. |
+| 5. Editor SQL · Implementada | Monaco, resaltado Oracle SQL y PL/SQL, autocompletado de palabras reservadas y metadatos, formato, búsqueda y reemplazo, archivos SQL, atajos y recuperación de pestañas. Autocompletado con Oracle real pendiente de validar. |
+| 6. Motor de ejecución SQL · Implementada | Sentencia, selección y scripts Oracle SQL/PL/SQL, binds de entrada y salida, sesiones transaccionales, COMMIT, ROLLBACK, cancelación y resultados. Validación con Oracle real pendiente. |
+| 7. Grilla de resultados · Implementada | AG Grid Community, paginación, ordenamiento, filtros, selección, portapapeles TSV y altas, cambios y bajas verificadas por PK o ROWID. Validación con Oracle real pendiente. |
+| 8. Importación y exportación · Implementada | Asistente XLSX y CSV con mapeo, validación y executeMany por lotes, reporte de errores y control transaccional. Exportación de filas seleccionadas a Excel, CSV, JSON, INSERT y CREATE TABLE. Validación con Oracle real pendiente. |
+| 9. Desarrollo PL/SQL · Implementada | Edición y compilación de paquetes, cuerpos de paquete, procedimientos, funciones y triggers. Fuente y diagnósticos desde ALL_SOURCE y ALL_ERRORS, navegación en Monaco y ejecución de procedimientos con IN, OUT e IN OUT. Validación con Oracle real pendiente. |
+| 10. Herramientas avanzadas · Implementada | Explain Plan con DBMS_XPLAN, captura DBMS_OUTPUT, historial y favoritos SQLite, comparación de tablas, monitor de sesiones y búsqueda global de objetos y fuente. Validación con Oracle real pendiente. |
+| 11. Seguridad y optimización · Implementada | Validación IPC, aislamiento de Electron, protección de credenciales, cursores en lotes y límites, cancelación y reconexión explícita, marcado de producción y confirmaciones. Pruebas unitarias, integración y E2E con Oracle simulado. Validación con Oracle real pendiente. |
+| 12. Distribución final · Implementada, validación nativa pendiente | NSIS 0.2.0 para Windows x64 con icono, accesos directos configurados, desinstalador incluido y conservación de datos configurada. Instalador, carga x64, iconos, versión y SHA-256 verificados por extracción. Ejecutable x64 abierto bajo Wine. Asistente Thick probado en Electron y guías incluidas. Pendientes firma Authenticode, ciclo de instalación y desinstalación en Windows nativo y conexión a Oracle real. |

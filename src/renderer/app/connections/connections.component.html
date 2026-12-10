@@ -1,0 +1,150 @@
+<section class="connections" aria-labelledby="connections-heading">
+  <div class="section-heading">
+    <h3 id="connections-heading">Conexiones</h3>
+    <button class="icon-button" type="button" aria-label="Nueva conexión" title="Nueva conexión"
+      [disabled]="working() || !available" (click)="openEdit()">
+      <lucide-icon name="plus" [size]="16" aria-hidden="true" />
+    </button>
+  </div>
+
+  @if (profiles().length) {
+    <ul class="profiles">
+      @for (profile of profiles(); track profile.id) {
+        <li class="profile" [class.production]="profile.production">
+          <span class="profile-icon" [class.online]="profile.connected">
+            <lucide-icon name="database" [size]="15" aria-hidden="true" />
+          </span>
+          <div class="profile-label">
+            <strong [title]="profile.name">{{ profile.name }}</strong>
+            @if (profile.production) { <span class="production-label">PRODUCCIÓN</span> }
+            <span [title]="profile.username + '@' + profile.host">
+              {{ profile.connected ? 'Conectada' : profile.lost ? 'Sesión perdida' : profile.username + '@' + profile.host }}
+            </span>
+          </div>
+          <button class="icon-button" type="button" [matMenuTriggerFor]="actions"
+            [attr.aria-label]="'Acciones de ' + profile.name" [disabled]="working()">
+            <lucide-icon name="ellipsis" [size]="16" aria-hidden="true" />
+          </button>
+          <mat-menu #actions="matMenu">
+            @if (profile.connected) {
+              <button mat-menu-item (click)="disconnect(profile)">Desconectar</button>
+            } @else {
+              <button mat-menu-item (click)="open('connect', profile)">{{ profile.lost ? 'Reconectar' : 'Conectar' }}</button>
+            }
+            <button mat-menu-item [disabled]="profile.connected" (click)="openEdit(profile)">Editar</button>
+            <button mat-menu-item (click)="open('delete', profile)">Eliminar</button>
+          </mat-menu>
+        </li>
+      }
+    </ul>
+  } @else {
+    <div class="connection-empty">
+      <span class="profile-icon"><lucide-icon name="database" [size]="17" aria-hidden="true" /></span>
+      <span>Sin conexiones</span>
+    </div>
+  }
+
+  @if (message() && !dialog().nativeElement.open) {
+    <p class="feedback" [class.error]="failed()" role="alert">{{ message() }}</p>
+  }
+</section>
+
+<dialog #profileDialog aria-labelledby="connection-dialog-title" (cancel)="onCancel($event)">
+  <form #form="ngForm" (ngSubmit)="submit()">
+    <div class="dialog-heading">
+      <div class="dialog-icon"><lucide-icon name="database" [size]="21" aria-hidden="true" /></div>
+      <h2 id="connection-dialog-title">{{ title() }}</h2>
+      <button class="icon-button close" type="button" aria-label="Cerrar diálogo"
+        [disabled]="working()" (click)="close()">
+        <lucide-icon name="x" [size]="17" aria-hidden="true" />
+      </button>
+    </div>
+
+    <div class="dialog-body">
+      @switch (mode()) {
+        @case ('edit') {
+          <fieldset [disabled]="working()">
+            <label class="full">Nombre
+              <input name="name" [(ngModel)]="draft.name" maxlength="120" required placeholder="Ej. Desarrollo" />
+            </label>
+            <div class="host-row full">
+              <label>Host
+                <input name="host" [(ngModel)]="draft.host" maxlength="253" required />
+              </label>
+              <label>Puerto
+                <input name="port" type="number" [(ngModel)]="draft.port" min="1" max="65535" required />
+              </label>
+            </div>
+            <label>Tipo de destino
+              <select name="target" [(ngModel)]="draft.target">
+                <option value="service">Service Name</option>
+                <option value="sid">SID</option>
+              </select>
+            </label>
+            @if (draft.target === 'sid') {
+              <label>SID <input name="sid" [(ngModel)]="draft.sid" required maxlength="128" /></label>
+            } @else {
+              <label>Service Name
+                <input name="serviceName" [(ngModel)]="draft.serviceName" required maxlength="253" />
+              </label>
+            }
+            <label>Usuario
+              <input name="username" [(ngModel)]="draft.username" maxlength="255" required autocomplete="off" />
+            </label>
+            <label>Contraseña
+              <input name="password" type="password" [(ngModel)]="draft.password" maxlength="1024"
+                autocomplete="new-password" [placeholder]="selected()?.hasPassword ? 'Guardada' : ''" />
+            </label>
+            <label class="check full">
+              <input type="checkbox" name="rememberPassword" [(ngModel)]="draft.rememberPassword" />
+              Recordar contraseña en el almacén del sistema
+            </label>
+            <label class="check full">
+              <input type="checkbox" name="production" [(ngModel)]="draft.production" />
+              Identificar como conexión de producción
+            </label>
+            <div class="full directory-row">
+              <label>Oracle Instant Client
+                <input name="clientDirectory" [value]="draft.clientDirectory" readonly
+                  placeholder="Cliente del sistema" />
+              </label>
+              <button type="button" (click)="clientSetup.show(draft.clientDirectory)">Configurar cliente…</button>
+            </div>
+          </fieldset>
+        }
+        @case ('connect') {
+          <p class="destination"><strong>{{ selected()?.name }}</strong><br />
+            {{ selected()?.username }}&#64;{{ selected()?.host }}:{{ selected()?.port }}
+          </p>
+          <label>Contraseña
+            <input name="loginPassword" type="password" [(ngModel)]="loginPassword" maxlength="1024"
+              autocomplete="new-password" [required]="!selected()?.hasPassword" [disabled]="working()"
+              [placeholder]="selected()?.hasPassword ? 'Deja en blanco para usar la guardada' : ''" />
+          </label>
+        }
+        @case ('delete') {
+          <p>¿Eliminar <strong>{{ selected()?.name }}</strong>?
+            @if (selected()?.connected) { La sesión se desconectará. }
+          </p>
+        }
+      }
+      @if (message()) {
+        <p class="feedback" [class.error]="failed()" role="status">{{ message() }}</p>
+      }
+    </div>
+
+    <div class="dialog-actions">
+      @if (mode() === 'edit') {
+        <button type="button" [disabled]="form.invalid || working()" (click)="test()">Probar conexión</button>
+      }
+      <span class="spacer"></span>
+      <button type="button" [disabled]="working()" (click)="close()">Cancelar</button>
+      <button class="primary" type="submit" [class.danger]="mode() === 'delete'"
+        [disabled]="form.invalid || working()">
+        {{ working() ? 'Procesando…' : mode() === 'edit' ? 'Guardar' : mode() === 'connect' ? 'Conectar' : 'Eliminar' }}
+      </button>
+    </div>
+  </form>
+</dialog>
+
+<sql-studio-client-setup #clientSetup (apply)="draft.clientDirectory = $event" />

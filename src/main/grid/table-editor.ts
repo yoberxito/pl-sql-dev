@@ -1,0 +1,261 @@
+import { randomUUID } from 'node:crypto';
+import type { CellChange, RowChange, TableColumn, TableGrid, TableRef, TableRow, TableValue } from '../../shared/grid';
+import type { ConnectionManager } from '../connections/connection-manager';
+import { closeResultSets, describeOracleError, type OracleBinds, type OracleSession } from '../connections/oracle-driver';
+import { ConnectionError } from '../connections/validation';
+import * as metadata from './metadata';
+import { category, closeLob, isLob, lobLimit, previewLimit, projection, quoteIdentifier, readLob, valueBind, type GridConstants } from './values';
+
+interface TableInfo { objectId: number; lastDdl: string; owner: string; name: string; rowidAllowed: 'Y' | 'N' }
+interface ColumnInfo { name: string; oracleType: string; nullable: 'Y' | 'N'; virtual: 'Y' | 'N' }
+interface Snapshot {
+  profile: string;
+  session: OracleSession;
+  table: TableInfo;
+  grid: TableGrid;
+  keyPositions: number[];
+  rowids: Map<string, string>;
+}
+const maxRows = 200;
+const maxSnapshots = 8;
+
+export class TableEditor {
+  private readonly snapshots = new Map<string, Snapshot>();
+  constructor(private readonly sessions: Pick<ConnectionManager, 'withSession'>, private readonly driver: GridConstants) {}
+
+  open(profile: string, ref: TableRef): Promise<TableGrid> {
+    return this.use(profile, async session => {
+      const table = await this.table(session, ref);
+      const binds = { owner: table.owner, name: table.name };
+      const rawColumns = await this.dictionary<ColumnInfo>(session, metadata.tableColumns, binds, 1001);
+      const keys = await this.dictionary<{ name: string }>(session, metadata.primaryKey, binds, 1001);
+      if (!rawColumns.length || rawColumns.length > 1000) throw new ConnectionError('No se pudieron verificar las columnas de la tabla.');
+      const keyNames = new Set(keys.map(key => key.name));
+      const columns: TableColumn[] = rawColumns.map(column => {
+        const type = category(column.oracleType);
+        return { name: column.name, oracleType: column.oracleType, type, writable: type !== 'other' && column.virtual === 'N',
+          key: keyNames.has(column.name), nullable: column.nullable === 'Y' };
+      });
+      const keyPositions = keys.map(key => columns.findIndex(column => column.name === key.name));
+      if (keys.length && keyPositions.some(index => index < 0 || ['other', 'clob', 'blob'].includes(columns[index].type))) {
+        throw new ConnectionError('No se puede verificar la clave primaria de esta tabla.');
+      }
+      const identity = keys.length ? 'PK' : 'ROWID';
+      if (identity === 'ROWID' && table.rowidAllowed !== 'Y') throw new ConnectionError('La tabla no tiene una clave primaria ni ROWID físico verificable.');
+      const grid: TableGrid = { id: randomUUID(), owner: table.owner, name: table.name, columns, rows: [], identity, truncated: false };
+      const query = `SELECT ${this.projections(columns)}${identity === 'ROWID' ? ', ROWIDTOCHAR(ROWID)' : ''} FROM ${qualified(table)} WHERE ROWNUM <= :cap`;
+      const batchSize = 25;
+      const result = await session.execute<unknown[]>(query, { cap: maxRows + 1 },
+        { ...this.options(maxRows + 1), resultSet: true, prefetchRows: 0, fetchArraySize: batchSize });
+      const rowids = new Map<string, string>();
+      let budget = 600_000;
+      try {
+        let batch = result.resultSet ? await result.resultSet.getRows(batchSize) : result.rows ?? [];
+        while (batch.length) {
+          try {
+            for (const values of batch) {
+              if (grid.rows.length >= maxRows) { grid.truncated = true; break; }
+              const row = await materialize(values, columns);
+              if (keyPositions.some(index => row.values[index] === null || row.unavailable.includes(index))) {
+                throw new ConnectionError('La consulta devolvió una clave de fila que no se puede comprobar.');
+              }
+              budget -= row.values.reduce((total, value) => total + Buffer.byteLength(value ?? '') + 4, 0);
+              if (budget < 0) { grid.truncated = true; break; }
+              if (identity === 'ROWID') {
+                const rowid = values[columns.length];
+                if (typeof rowid !== 'string' || !rowid) throw new ConnectionError('Oracle no devolvió un ROWID físico válido.');
+                rowids.set(row.id, rowid);
+              }
+              grid.rows.push(row);
+            }
+          } finally {
+            await releaseLobs(batch);
+          }
+          if (!result.resultSet || grid.truncated || batch.length < batchSize) break;
+          batch = await result.resultSet.getRows(batchSize);
+        }
+      } finally {
+        await closeResultSets(result);
+      }
+      if (this.snapshots.size >= maxSnapshots) {
+        const oldest = this.snapshots.keys().next().value;
+        if (oldest) this.snapshots.delete(oldest);
+      }
+      this.snapshots.set(grid.id, { profile, session, table, grid, keyPositions, rowids });
+      return grid;
+    });
+  }
+
+  apply(id: string, changes: RowChange[], confirmed: boolean): Promise<number> {
+    if (!confirmed) throw new ConnectionError('Confirma los cambios de la vista previa.');
+    const snapshot = this.snapshots.get(id);
+    if (!snapshot) throw new ConnectionError('La edición venció. Vuelve a abrir la tabla.');
+    return this.use(snapshot.profile, async session => {
+      if (session !== snapshot.session || this.snapshots.get(id) !== snapshot) {
+        throw new ConnectionError('La sesión o la tabla cambiaron. Vuelve a abrir la tabla.');
+      }
+      const actual = await this.table(session, snapshot.table);
+      if (actual.objectId !== snapshot.table.objectId || actual.lastDdl !== snapshot.table.lastDdl) throw new ConnectionError('La tabla se recreó. Vuelve a abrirla.');
+      const operations = this.prepare(snapshot, changes);
+      const savepoint = `SSG_${randomUUID().replaceAll('-', '').slice(0, 22)}`;
+      await this.query(session, `SAVEPOINT ${savepoint}`, {}, 1);
+      try {
+        for (const operation of operations) {
+          if (operation.row) {
+            const where = this.identity(snapshot, operation.row);
+            const sql = `SELECT ${this.projections(snapshot.grid.columns)} FROM ${qualified(snapshot.table)} WHERE ${where.sql} FOR UPDATE NOWAIT`;
+            const raw = await this.query(session, sql, where.binds, 2);
+            try {
+              if (raw.length !== 1) throw new ConnectionError('La fila ya no existe o su identidad cambió.');
+              const current = await materialize(raw[0], snapshot.grid.columns);
+              if (operation.row.values.some((value, index) => !operation.row!.unavailable.includes(index)
+                && (current.unavailable.includes(index) || value !== current.values[index]))) {
+                throw new ConnectionError('La fila cambió en Oracle. Actualiza la tabla y revisa los cambios.');
+              }
+            } finally {
+              await releaseLobs(raw);
+            }
+          }
+          const result = await session.execute(operation.sql, operation.binds, this.options(1));
+          if (result.rowsAffected !== 1) throw new ConnectionError('La operación no afectó exactamente una fila.');
+        }
+      } catch (error) {
+        try {
+          await this.query(session, `ROLLBACK TO SAVEPOINT ${savepoint}`, {}, 1);
+        } catch {
+          throw new ConnectionError('Oracle no pudo revertir el lote. Revisa la sesión y ejecuta ROLLBACK antes de continuar.');
+        }
+        throw error;
+      }
+      this.snapshots.delete(id);
+      return operations.length;
+    });
+  }
+
+  private prepare(snapshot: Snapshot, changes: RowChange[]): Array<{ sql: string; binds: OracleBinds; row?: TableRow }> {
+    const rows = new Set<string>();
+    const target = qualified(snapshot.table);
+    return changes.map(change => {
+      if (change.action === 'insert') {
+        const fields = this.fields(snapshot, change.values);
+        return { sql: `INSERT INTO ${target} (${fields.map(item => item.column).join(', ')}) VALUES (${fields.map(item => item.expression).join(', ')})`,
+          binds: Object.fromEntries(fields.map(item => [item.bindName, item.bind])) };
+      }
+      const row = snapshot.grid.rows.find(candidate => candidate.id === change.row);
+      if (!row || rows.has(row.id)) throw new ConnectionError('La solicitud contiene una fila desconocida o duplicada.');
+      rows.add(row.id);
+      const identity = this.identity(snapshot, row);
+      if (change.action === 'delete') {
+        if (!row.deletable) throw new ConnectionError('Los valores de la fila no se pueden verificar para eliminarla.');
+        return { row, sql: `DELETE FROM ${target} WHERE ${identity.sql}`, binds: identity.binds };
+      }
+      const fields = this.fields(snapshot, change.values, row);
+      return { row, sql: `UPDATE ${target} SET ${fields.map(item => `${item.column}=${item.expression}`).join(', ')} WHERE ${identity.sql}`,
+        binds: { ...identity.binds, ...Object.fromEntries(fields.map(item => [item.bindName, item.bind])) } };
+    });
+  }
+
+  private fields(snapshot: Snapshot, values: CellChange[], row?: TableRow) {
+    const used = new Set<number>();
+    return values.map(({ column: index, value }) => {
+      const column = snapshot.grid.columns[index];
+      if (!column?.writable || used.has(index) || (row && (column.key || row.unavailable.includes(index)))) {
+        throw new ConnectionError('La edición incluye una columna de solo lectura o duplicada.');
+      }
+      if (value === null && !column.nullable) throw new ConnectionError(`${column.name} no admite NULL.`);
+      used.add(index);
+      const bindName = `v${index}`;
+      return { column: quoteIdentifier(column.name), bindName, ...valueBind(column.type, bindName, value, this.driver) };
+    });
+  }
+
+  private identity(snapshot: Snapshot, row: TableRow): { sql: string; binds: OracleBinds } {
+    if (snapshot.grid.identity === 'ROWID') return { sql: 'ROWID=CHARTOROWID(:rid)', binds: { rid: snapshot.rowids.get(row.id)! } };
+    const binds: OracleBinds = {};
+    const clauses = snapshot.keyPositions.map((index, position) => {
+      const column = snapshot.grid.columns[index];
+      const key = `k${position}`;
+      const { expression, bind } = valueBind(column.type, key, row.values[index], this.driver);
+      binds[key] = bind;
+      return `${quoteIdentifier(column.name)}=${expression}`;
+    });
+    return { sql: clauses.join(' AND '), binds };
+  }
+
+  private projections(columns: TableColumn[]): string {
+    return columns.map(column => projection(column.name, column.type)).join(', ');
+  }
+
+  private async table(session: OracleSession, ref: TableRef): Promise<TableInfo> {
+    const [table] = await this.dictionary<TableInfo>(session, metadata.heapTable, { owner: ref.owner ?? '', name: ref.name }, 1);
+    if (!table) throw new ConnectionError('El objeto no es una tabla local editable o no es visible para esta sesión.');
+    return table;
+  }
+
+  private async dictionary<Row>(session: OracleSession, sql: string, binds: OracleBinds, max: number): Promise<Row[]> {
+    const result = await session.execute<Row>(sql, binds, { ...this.options(max), outFormat: this.driver.OUT_FORMAT_OBJECT });
+    return result.rows ?? [];
+  }
+
+  private async query(session: OracleSession, sql: string, binds: OracleBinds, max: number): Promise<unknown[][]> {
+    return (await session.execute<unknown[]>(sql, binds, this.options(max))).rows ?? [];
+  }
+
+  private options(maxRows: number) {
+    return { outFormat: this.driver.OUT_FORMAT_ARRAY, maxRows, autoCommit: false };
+  }
+
+  private async use<T>(profile: string, work: (session: OracleSession) => Promise<T>): Promise<T> {
+    try {
+      return await this.sessions.withSession(profile, work);
+    } catch (error) {
+      if (error instanceof ConnectionError) throw error;
+      throw describeOracleError(error);
+    }
+  }
+}
+
+function qualified(table: TableInfo): string {
+  return `${quoteIdentifier(table.owner)}.${quoteIdentifier(table.name)}`;
+}
+
+async function materialize(raw: unknown[], columns: TableColumn[]): Promise<TableRow> {
+  const values: TableValue[] = [];
+  const unavailable: number[] = [];
+  for (const [index, column] of columns.entries()) {
+    const value = raw[index];
+    let visible: TableValue;
+    if (isLob(value)) {
+      if (value.length > lobLimit) {
+        await closeLob(value);
+        visible = `[${column.oracleType} · superior a 8 KiB]`;
+        unavailable.push(index);
+      } else {
+        visible = await readLob(value);
+        if (column.type === 'clob' && visible !== null && Buffer.byteLength(visible) > lobLimit) {
+          visible = '[CLOB · superior a 8 KiB]';
+          unavailable.push(index);
+        }
+      }
+    } else if (Buffer.isBuffer(value)) {
+      visible = value.subarray(0, lobLimit).toString('hex').toUpperCase();
+      if (value.length > lobLimit) unavailable.push(index);
+    } else if (value === null || value === undefined) {
+      visible = null;
+    } else {
+      visible = String(value);
+      if (column.type === 'other' || visible.length > previewLimit && column.type !== 'clob' && column.type !== 'blob') {
+        visible = visible.slice(0, previewLimit);
+        unavailable.push(index);
+      }
+    }
+    values.push(visible);
+  }
+  return { id: randomUUID(), values, unavailable, deletable: unavailable.length === 0 };
+}
+
+async function releaseLobs(rows: unknown[][]): Promise<void> {
+  for (const row of rows) {
+    for (const value of row) if (isLob(value) && !value.closed) await closeLob(value).catch(() => undefined);
+  }
+}

@@ -1,0 +1,40 @@
+:host, .editor-area { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.editor-host { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+[hidden] { display: none !important; }
+.tab-bar { display: flex; align-items: center; flex: 0 0 39px; border-bottom: 1px solid var(--border); overflow: hidden; gap: 4px; }
+.sql-tabs { display: flex; min-width: 0; align-self: stretch; overflow-x: auto; scrollbar-width: thin; }
+.tab { display: flex; flex: 0 0 auto; align-items: center; padding-inline-end: 4px; border-inline-end: 1px solid var(--border); color: var(--muted); }
+.tab.active { box-shadow: inset 0 2px var(--accent-strong); background: var(--editor); color: var(--text); }
+button { color: inherit; border: 1px solid transparent; background: transparent; cursor: pointer; }
+button:hover:not(:disabled) { background: var(--hover); }
+button:disabled { opacity: 0.5; cursor: default; }
+.tab-select { display: flex; align-items: center; gap: 6px; padding: 5px 8px 5px 12px; font-size: 13px; }
+.tab-select span:first-of-type { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-select lucide-icon, .unsaved { color: var(--accent); }
+.unsaved { font-size: 9px; }
+.icon-button { display: grid; place-items: center; flex: 0 0 24px; width: 24px; min-height: 25px; padding: 0; border-radius: 4px; color: var(--muted); }
+.add-tab { margin-inline-end: 4px; }
+.empty-editor { display: grid; place-items: center; flex: 1; background: var(--editor); }
+.new-tab, .accent { background: var(--accent-surface); color: var(--accent); }
+.new-tab { padding: 6px 10px; border-radius: 5px; }
+.editor-status { display: flex; justify-content: space-between; align-items: center; padding-inline: 8px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+dialog { width: min(450px, calc(100vw - 32px)); color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 0; box-shadow: 0 18px 48px var(--shadow); }
+dialog::backdrop { background: #070b16a0; }
+header, footer { padding: 12px; background: var(--surface-raised); }
+header { border-bottom: 1px solid var(--border); }
+header h2 { margin: 0 0 4px; font-size: 16px; }
+header p { margin: 0; color: var(--muted); font-size: 12px; }
+.shortcut-list { padding: 12px; display: grid; gap: 6px; }
+.shortcut-list label { display: grid; grid-template-columns: 1fr minmax(100px, 35%); align-items: center; gap: 8px; font-size: 13px; }
+.shortcut-list input { width: 100%; padding: 4px 6px; box-sizing: border-box; color: var(--text); background: var(--editor); border: 1px solid var(--border); border-radius: 4px; font: inherit; }
+.shortcut-error { margin: 0; color: var(--negative); font-size: 12px; }
+footer { display: flex; gap: 6px; justify-content: end; border-top: 1px solid var(--border); }
+footer button { padding: 5px 8px; border: 1px solid var(--border); border-radius: 4px; }
+
+.plsql-bar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 5px 8px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+.plsql-bar button { border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; }
+.plsql-diagnostics { max-height: 120px; overflow: auto; border-top: 1px solid var(--border); }
+.diagnostic { display: flex; align-items: baseline; text-align: start; gap: 8px; width: 100%; padding: 4px 8px; font-size: 12px; }
+.diagnostic span { color: var(--negative); flex: none; }
+.diagnostic.warning span { color: var(--warm); }
+.diagnostic code { overflow-wrap: anywhere; white-space: pre-wrap; }

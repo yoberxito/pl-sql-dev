@@ -1,0 +1,55 @@
+<dialog #runner aria-labelledby="runner-title" (cancel)="$event.preventDefault(); close()">
+  <header><h2 id="runner-title">Ejecutar procedimiento</h2><button type="button" [disabled]="busy()" (click)="close()">Cerrar</button></header>
+  <div class="runner-body">
+    @if (location(); as target) {
+      <p class="qualified">{{ target.object.owner }}.{{ target.object.name }}</p>
+    }
+    @if (production(); as profile) { <p class="qualified">PRODUCCIÓN · {{ profile.name }}</p> }
+    @if (routines().length) {
+      <label class="signature">Firma
+        <select [ngModel]="selected()" (ngModelChange)="select($event)" [disabled]="busy()">
+          @for (item of routines(); track item.id) {
+            <option [ngValue]="item.id">{{ item.name }} · {{ item.arguments.length }} parámetros@if (item.overload) { · sobrecarga {{ item.overload }} }</option>
+          }
+        </select>
+      </label>
+    }
+    @if (routine(); as current) {
+      @if (!current.executable) { <p role="alert">Esta firma contiene tipos que requieren una llamada desde el editor SQL.</p> }
+      <fieldset [disabled]="busy() || !current.executable">
+        <legend>Parámetros</legend>
+        @for (argument of current.arguments; track argument.position) {
+          <div class="argument">
+            <label [attr.for]="'plsql-value-' + argument.position">
+              <strong>{{ argument.name || argument.position }}</strong> <small>{{ argument.direction }} · {{ argument.type }}</small>
+            </label>
+            @if (argument.direction !== 'OUT') {
+              <input [id]="'plsql-value-' + argument.position" [(ngModel)]="fields[argument.position].value"
+                [disabled]="fields[argument.position].isNull || fields[argument.position].useDefault" autocomplete="off" maxlength="32767" />
+              <label class="check"><input type="checkbox" [(ngModel)]="fields[argument.position].isNull" [disabled]="fields[argument.position].useDefault" /> NULL</label>
+              @if (argument.direction === 'IN' && argument.defaulted) {
+                <label class="check"><input type="checkbox" [(ngModel)]="fields[argument.position].useDefault" /> Predeterminado</label>
+              }
+            }
+          </div>
+        } @empty { <p>Esta firma no recibe parámetros.</p> }
+      </fieldset>
+      <p>La llamada se ejecuta en la transacción de la sesión Oracle.</p>
+      <button class="accent" type="button" [disabled]="busy() || !current.executable" (click)="invoke()">Ejecutar procedimiento</button>
+    }
+    @if (result(); as executed) {
+      <p role="status">Procedimiento ejecutado · {{ executed.elapsedMs }} ms</p>
+      @if (executed.outputs.length) {
+        <dl>
+          @for (item of executed.outputs; track item.name) {
+            <dt>{{ item.name }}</dt><dd>{{ item.value ?? 'NULL' }}</dd>
+          }
+        </dl>
+      }
+      @if (executed.output; as buffer) {
+        <h3>DBMS_OUTPUT</h3><sql-studio-dbms-output [buffer]="buffer" />
+      }
+    }
+    @if (busy() || message()) { <p role="status">{{ busy() ? 'Consultando Oracle…' : message() }}</p> }
+  </div>
+</dialog>

@@ -1,0 +1,170 @@
+<dialog #dialog aria-labelledby="tools-title" (cancel)="busy() && $event.preventDefault()">
+  <header>
+    <h2 id="tools-title">{{ titles[tool()] }}</h2>
+    <button type="button" (click)="close()" [disabled]="busy()">Cerrar</button>
+  </header>
+  <div class="tool-body">
+    @switch (tool()) {
+      @case ('explain') {
+        @if (plan(); as lines) { <pre class="plan">{{ lines.join('\n') || 'Oracle no devolvió un plan.' }}</pre> }
+      }
+      @case ('search') {
+        <form class="filters" (ngSubmit)="submit()">
+          <label>Conexión
+            <select name="profile" [(ngModel)]="profile" (ngModelChange)="reset()" [disabled]="busy()">
+              @for (item of profiles(); track item.id) { <option [value]="item.id">{{ item.name }}{{ item.production ? ' · PRODUCCIÓN' : '' }}</option> }
+            </select>
+          </label>
+          <label>Buscar en
+            <select name="mode" [(ngModel)]="mode" (ngModelChange)="reset()" [disabled]="busy()">
+              <option value="object">Nombres de objetos</option>
+              <option value="source">Código fuente</option>
+            </select>
+          </label>
+          @if (mode === 'source') {
+            <label>Esquema opcional <input name="owner" maxlength="128" [(ngModel)]="owner" (ngModelChange)="reset()" [disabled]="busy()" /></label>
+          }
+          <label>Término <input name="term" maxlength="128" [(ngModel)]="term" (ngModelChange)="reset()" [disabled]="busy()" /></label>
+          <button class="accent" type="submit" [disabled]="busy() || !profile || !term.trim()">Buscar</button>
+        </form>
+        @if (details(); as info) {
+          <section class="detail">
+            <strong>{{ info.object.owner }}.{{ info.object.name }}</strong>
+            <span>{{ info.object.kind }} · {{ info.object.status }}</span>
+            @if (info.columns.length) {
+              <table><thead><tr><th>Columna</th><th>Tipo</th><th>Admite NULL</th></tr></thead><tbody>
+                @for (column of info.columns; track column.name) {
+                  <tr><td>{{ column.name }}</td><td>{{ column.dataType }}</td><td>{{ column.nullable === 'Y' ? 'Sí' : 'No' }}</td></tr>
+                }
+              </tbody></table>
+            }
+          </section>
+        }
+        @if (sources(); as rows) {
+          <ul class="items">
+            @for (hit of rows; track $index) {
+              <li>
+                <button type="button" (click)="openMatch(hit)" [disabled]="busy()">{{ hit.owner }}.{{ hit.name }} · {{ hit.kind }} · línea {{ hit.line }}</button>
+                <code>{{ hit.snippet }}</code>
+              </li>
+            } @empty { <li>Sin coincidencias.</li> }
+          </ul>
+        }
+        @if (objects(); as rows) {
+          <ul class="items">
+            @for (item of rows; track $index) {
+              <li><button type="button" (click)="inspect(item)" [disabled]="busy()">{{ item.owner }}.{{ item.name }} · {{ item.kind }}</button></li>
+            } @empty { <li>Sin coincidencias.</li> }
+          </ul>
+        }
+      }
+      @case ('compare') {
+        <form (ngSubmit)="submit()">
+          <div class="table-pair">
+            @for (side of [left, right]; track $index) {
+              <fieldset [disabled]="busy()">
+                <legend>{{ $index === 0 ? 'Tabla A' : 'Tabla B' }}</legend>
+                <label>Conexión
+                  <select [name]="'profile-' + $index" [(ngModel)]="side.profile">
+                    @for (item of profiles(); track item.id) { <option [value]="item.id">{{ item.name }}{{ item.production ? ' · PRODUCCIÓN' : '' }}</option> }
+                  </select>
+                </label>
+                <label>Esquema <input [name]="'owner-' + $index" [(ngModel)]="side.owner" maxlength="128" placeholder="HR" /></label>
+                <label>Tabla <input [name]="'name-' + $index" [(ngModel)]="side.name" maxlength="128" placeholder="EMPLOYEES" /></label>
+              </fieldset>
+            }
+          </div>
+          <button class="accent" type="submit" [disabled]="busy() || !left.profile || !right.profile || !left.owner.trim() || !right.owner.trim() || !left.name.trim() || !right.name.trim()">Comparar</button>
+        </form>
+        @if (differences(); as rows) {
+          @if (rows.length) {
+            <div class="table-wrap">
+              <table><thead><tr><th>Elemento</th><th>Tabla A</th><th>Tabla B</th></tr></thead><tbody>
+                @for (row of rows; track $index) {
+                  <tr><th scope="row">{{ row.kind }} · {{ row.name }}</th><td>{{ row.left ?? 'Ausente' }}</td><td>{{ row.right ?? 'Ausente' }}</td></tr>
+                }
+              </tbody></table>
+            </div>
+          } @else { <p>Sin diferencias en los metadatos comparados.</p> }
+        }
+      }
+      @case ('sessions') {
+        <form class="filters" (ngSubmit)="submit()">
+          <label>Conexión
+            <select name="profile" [(ngModel)]="profile" (ngModelChange)="reset()" [disabled]="busy()">
+              @for (item of profiles(); track item.id) { <option [value]="item.id">{{ item.name }}{{ item.production ? ' · PRODUCCIÓN' : '' }}</option> }
+            </select>
+          </label>
+          <label class="check"><input name="active" type="checkbox" [(ngModel)]="activeOnly" (ngModelChange)="reset()" [disabled]="busy()" /> Solo activas</label>
+          <button class="accent" type="submit" [disabled]="busy() || !profile">Actualizar</button>
+        </form>
+        @if (sessions(); as rows) {
+          <div class="table-wrap">
+            <table><thead><tr><th>SID / serie</th><th>Usuario</th><th>Estado</th><th>Equipo / programa</th><th>SQL ID</th><th>Evento</th><th>SID bloqueante</th><th>Segundos</th></tr></thead>
+              <tbody>
+                @for (row of rows; track row.sid + ':' + row.serial) {
+                  <tr><th scope="row">{{ row.sid }} / {{ row.serial }}</th><td>{{ row.username }}</td><td>{{ row.status }}</td>
+                    <td>{{ row.machine }}<br />{{ row.program }}</td><td>{{ row.sqlId ?? '—' }}</td><td>{{ row.event ?? '—' }}</td>
+                    <td>{{ row.blockedBy ?? '—' }}</td><td>{{ row.seconds }}</td></tr>
+                } @empty { <tr><td colspan="8">Sin sesiones visibles.</td></tr> }
+              </tbody>
+            </table>
+          </div>
+        }
+      }
+      @case ('history') {
+        <form class="filters" (ngSubmit)="submit()">
+          <label>Buscar en SQL <input name="term" maxlength="128" [(ngModel)]="term" (ngModelChange)="reset()" [disabled]="busy()" /></label>
+          <button class="accent" type="submit" [disabled]="busy()">Buscar</button>
+          <button type="button" (click)="clearHistory()" [disabled]="busy()">Borrar historial…</button>
+        </form>
+        <ul class="items">
+          @for (entry of history(); track entry.id) {
+            <li>
+              <small>{{ entry.date | date:'short' }} · {{ profileName(entry.profile) }} · {{ historyStatus(entry.status) }} · {{ entry.elapsedMs }} ms</small>
+              <pre class="snippet">{{ entry.sql }}</pre>
+              <button type="button" (click)="openQuery(entry.sql)" [disabled]="busy()">Abrir en editor</button>
+            </li>
+          } @empty { @if (history()) { <li>Sin consultas en el historial.</li> } }
+        </ul>
+      }
+      @case ('favorites') {
+        <form class="filters" (ngSubmit)="submit()">
+          <label>Nombre o SQL <input name="term" maxlength="128" [(ngModel)]="term" (ngModelChange)="reset()" [disabled]="busy()" /></label>
+          <button class="accent" type="submit" [disabled]="busy()">Buscar</button>
+          <button type="button" (click)="editFavorite()" [disabled]="busy()">Nuevo favorito</button>
+        </form>
+        @if (draft(); as entry) {
+          <form class="favorite-form" (ngSubmit)="saveFavorite()">
+            <label>Nombre <input name="favoriteName" maxlength="120" [(ngModel)]="entry.name" [disabled]="busy()" /></label>
+            <label>SQL <textarea name="favoriteSql" rows="5" [(ngModel)]="entry.sql" [disabled]="busy()"></textarea></label>
+            <div class="actions">
+              <button type="button" (click)="draft.set(null)" [disabled]="busy()">Cancelar edición</button>
+              <button class="accent" type="submit" [disabled]="busy() || !entry.name.trim() || !entry.sql.trim()">Guardar favorito</button>
+            </div>
+          </form>
+        }
+        <ul class="items">
+          @for (entry of favorites(); track entry.id) {
+            <li>
+              <strong>{{ entry.name }}</strong><pre class="snippet">{{ entry.sql }}</pre>
+              <div class="actions">
+                <button type="button" (click)="openQuery(entry.sql)" [disabled]="busy()">Abrir en editor</button>
+                <button type="button" (click)="editFavorite(entry)" [disabled]="busy()">Editar</button>
+                <button type="button" (click)="removeFavorite(entry)" [disabled]="busy()">Eliminar…</button>
+              </div>
+            </li>
+          } @empty { @if (favorites()) { <li>Sin consultas favoritas.</li> } }
+        </ul>
+      }
+    }
+    @if (previous().length || next() !== null) {
+      <nav class="actions" aria-label="Paginación">
+        <button type="button" (click)="goBack()" [disabled]="busy() || !previous().length">Anterior</button>
+        <button type="button" (click)="goNext()" [disabled]="busy() || next() === null">Siguiente</button>
+      </nav>
+    }
+    @if (busy()) { <p role="status">Procesando…</p> }
+    @if (notice()) { <p class="notice" role="alert">{{ notice() }}</p> }
+  </div>
+</dialog>

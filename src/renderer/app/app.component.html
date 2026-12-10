@@ -1,0 +1,288 @@
+<header class="menu-bar">
+  <div class="brand">
+    <span class="brand-icon"><lucide-icon name="database" [size]="16" aria-hidden="true" /></span>
+    <h1>SQL Studio</h1>
+  </div>
+  <nav aria-label="Menú principal">
+    <button type="button" [matMenuTriggerFor]="fileMenu">Archivo</button>
+    <button type="button" [matMenuTriggerFor]="editMenu">Edición</button>
+    <button type="button" [matMenuTriggerFor]="viewMenu">Ver</button>
+    <button type="button" [matMenuTriggerFor]="windowMenu">Ventana</button>
+    <button type="button" [matMenuTriggerFor]="toolsMenu">Herramientas</button>
+  </nav>
+  <mat-menu #fileMenu="matMenu">
+    @for (shortcut of workbench.shortcutActions.slice(0, 4); track shortcut.id) {
+      <button mat-menu-item (click)="workbench.action(shortcut.id)"
+        [disabled]="!workbench.ready() || ((shortcut.id === 'save' || shortcut.id === 'saveAs') && !workbench.activeId())">
+        {{ shortcut.label }} <kbd>{{ workbench.shortcutLabel(workbench.preferences()[shortcut.id]) }}</kbd>
+      </button>
+    }
+    <button mat-menu-item [disabled]="!activeConnections() || execution.busy()" (click)="importWizard.show(editorConnection())">Importar Excel o CSV…</button>
+    <button mat-menu-item [disabled]="!workbench.activeId()" (click)="workbench.closeActive()">Cerrar pestaña</button>
+    <button mat-menu-item (click)="workbench.action('reopen')">Reabrir pestaña cerrada</button>
+  </mat-menu>
+  <mat-menu #editMenu="matMenu">
+    @for (shortcut of workbench.shortcutActions.slice(4, 8); track shortcut.id) {
+      <button mat-menu-item [disabled]="!workbench.activeId()" (click)="workbench.action(shortcut.id)">
+        {{ shortcut.label }} <kbd>{{ workbench.shortcutLabel(workbench.preferences()[shortcut.id]) }}</kbd>
+      </button>
+    }
+    <button mat-menu-item (click)="workbench.openShortcuts()">Atajos de teclado…</button>
+  </mat-menu>
+  <mat-menu #viewMenu="matMenu">
+    <button mat-menu-item (click)="togglePanel('explorerVisible')">
+      {{ layout().explorerVisible ? 'Ocultar' : 'Mostrar' }} explorador
+    </button>
+    <button mat-menu-item (click)="togglePanel('resultsVisible')">
+      {{ layout().resultsVisible ? 'Ocultar' : 'Mostrar' }} resultados
+    </button>
+    <button mat-menu-item (click)="toggleTheme()">Tema {{ layout().theme === 'dark' ? 'claro' : 'oscuro' }}</button>
+  </mat-menu>
+  <mat-menu #windowMenu="matMenu">
+    <button mat-menu-item (click)="resetLayout()">Restablecer distribución</button>
+  </mat-menu>
+  <mat-menu #toolsMenu="matMenu">
+    <button mat-menu-item [disabled]="!editorConnection() || !workbench.activeId() || workbench.plsqlActive() || execution.busy()"
+      (click)="advanced.show('explain', editorConnection(), workbench.executionSource(false))">Explain Plan…</button>
+    <button mat-menu-item [disabled]="!activeConnections()" (click)="advanced.show('search', editorConnection())">Búsqueda global…</button>
+    <button mat-menu-item [disabled]="!activeConnections()" (click)="advanced.show('compare', editorConnection())">Comparar estructuras…</button>
+    <button mat-menu-item [disabled]="!activeConnections()" (click)="advanced.show('sessions', editorConnection())">Monitor de sesiones…</button>
+    <button mat-menu-item (click)="advanced.show('history')">Historial SQL…</button>
+    <button mat-menu-item (click)="advanced.show('favorites')">Consultas favoritas…</button>
+    <button mat-menu-item [disabled]="!workbench.activeId() || workbench.plsqlActive()"
+      (click)="advanced.show('favorites', undefined, workbench.executionSource(true))">Agregar pestaña a favoritos…</button>
+    <button mat-menu-item role="menuitemcheckbox" [attr.aria-checked]="execution.captureOutput()"
+      (click)="execution.captureOutput.update(toggleToolOption)">{{ execution.captureOutput() ? 'Desactivar' : 'Activar' }} captura DBMS_OUTPUT</button>
+    <button mat-menu-item role="menuitemcheckbox" [attr.aria-checked]="execution.recordHistory()"
+      (click)="execution.toggleHistory()">{{ execution.recordHistory() ? 'Pausar' : 'Reanudar' }} historial SQL</button>
+  </mat-menu>
+</header>
+
+<div class="toolbar" role="group" aria-label="Herramientas">
+  <button class="new-query" type="button" (click)="workbench.newTab()" [title]="'Nueva consulta (' + workbench.shortcutLabel(workbench.preferences().new) + ')'">
+    <lucide-icon name="file-plus-2" [size]="16" aria-hidden="true" /> Nueva consulta
+  </button>
+  <span class="toolbar-divider" aria-hidden="true"></span>
+  <button class="run" type="button" [disabled]="!editorConnection() || !workbench.activeId() || workbench.plsqlActive() || execution.busy()"
+    title="Ejecutar selección o sentencia bajo el cursor" (click)="runSql(workbench, false, executionDialog)">
+    <lucide-icon name="play" [size]="15" aria-hidden="true" /> Ejecutar
+  </button>
+  <button class="icon-button" type="button" aria-label="Ejecutar script" title="Ejecutar script"
+    [disabled]="!editorConnection() || !workbench.activeId() || workbench.plsqlActive() || execution.busy()" (click)="runSql(workbench, true, executionDialog)">
+    <lucide-icon name="list-ordered" [size]="16" aria-hidden="true" />
+  </button>
+  <button class="icon-button" type="button" aria-label="Cancelar ejecución" title="Cancelar ejecución"
+    [disabled]="!execution.job() || execution.cancelling()" (click)="execution.cancel()">
+    <lucide-icon name="square" [size]="15" aria-hidden="true" />
+  </button>
+  <span class="toolbar-divider" aria-hidden="true"></span>
+  <button class="icon-button" type="button" [title]="'COMMIT' + (transactionProfile(workbench) ? ' · ' + transactionProfile(workbench)?.name : '')" aria-label="Commit"
+    [disabled]="!transactionProfile(workbench) || workbench.busy() || execution.busy()" (click)="runTransaction('commit', workbench)">
+    <lucide-icon name="check" [size]="16" aria-hidden="true" />
+  </button>
+  <button class="icon-button" type="button" [title]="'ROLLBACK' + (transactionProfile(workbench) ? ' · ' + transactionProfile(workbench)?.name : '')" aria-label="Rollback"
+    [disabled]="!transactionProfile(workbench) || workbench.busy() || execution.busy()" (click)="runTransaction('rollback', workbench)">
+    <lucide-icon name="undo-2" [size]="16" aria-hidden="true" />
+  </button>
+  <div class="toolbar-end">
+    @if (productionTarget(workbench); as profile) {
+      <strong class="production-target" [title]="profile.name">PRODUCCIÓN · {{ profile.name }}</strong>
+    }
+    <button class="icon-button" type="button" title="Búsqueda global" aria-label="Búsqueda global"
+      [disabled]="!activeConnections()" (click)="advanced.show('search', editorConnection())">
+      <lucide-icon name="search" [size]="17" aria-hidden="true" />
+    </button>
+    <button class="icon-button" type="button" title="Explorador" aria-label="Explorador"
+      [attr.aria-pressed]="layout().explorerVisible" (click)="togglePanel('explorerVisible')">
+      <lucide-icon name="panel-left" [size]="17" aria-hidden="true" />
+    </button>
+    <button class="icon-button" type="button" title="Panel de resultados" aria-label="Panel de resultados"
+      [attr.aria-pressed]="layout().resultsVisible" (click)="togglePanel('resultsVisible')">
+      <lucide-icon name="panel-bottom" [size]="17" aria-hidden="true" />
+    </button>
+    <span class="toolbar-divider" aria-hidden="true"></span>
+    <button class="icon-button" type="button" [title]="layout().theme === 'dark' ? 'Tema claro' : 'Tema oscuro'"
+      [attr.aria-label]="layout().theme === 'dark' ? 'Tema claro' : 'Tema oscuro'" (click)="toggleTheme()">
+      <lucide-icon [name]="layout().theme === 'dark' ? 'sun' : 'moon'" [size]="17" aria-hidden="true" />
+    </button>
+  </div>
+</div>
+
+<main class="workspace" [style.--explorer-width.px]="layout().explorerWidth">
+    <aside id="explorer" [hidden]="!layout().explorerVisible" class="explorer" aria-labelledby="explorer-heading" #explorer>
+      <div class="pane-heading">
+        <h2 id="explorer-heading">Explorador</h2>
+        <button class="icon-button compact" type="button" title="Ocultar explorador" aria-label="Ocultar explorador"
+          (click)="togglePanel('explorerVisible')"><lucide-icon name="x" [size]="15" aria-hidden="true" /></button>
+      </div>
+      <div class="explorer-content">
+        <sql-studio-connections (profilesChanged)="connectionProfiles.set($event)" />
+        <sql-studio-catalog [profiles]="connectionProfiles()" (openSql)="workbench.newTab($event)" (openPlsql)="workbench.openPlsql($event)" (runProcedure)="routineRunner.show($event)" (selectedConnection)="editorConnection.set($event)" (openTable)="openTable($event)" (importTable)="importWizard.show($event.profile, $event.table)" />
+      </div>
+    </aside>
+  @if (layout().explorerVisible) {
+    <div class="splitter vertical" role="separator" tabindex="0" aria-label="Ancho del explorador"
+      aria-orientation="vertical" aria-controls="explorer" [attr.aria-valuemin]="limits.explorerWidth.min"
+      [attr.aria-valuemax]="limits.explorerWidth.max" [attr.aria-valuenow]="layout().explorerWidth"
+      (pointerdown)="startDrag($event, 'explorerWidth', explorer)"
+      (lostpointercapture)="finishDrag($event)"
+      (keydown)="resizeWithKeyboard($event, 'explorerWidth')"></div>
+  }
+
+  <div class="work-area" [style.--results-height.px]="layout().resultsHeight">
+    <sql-studio-workbench #workbench [theme]="layout().theme" [connectionId]="editorConnection()" [profiles]="connectionProfiles()"
+      (procedureRequested)="routineRunner.show($event)" (cursorChanged)="cursor.set($event)" />
+
+    @if (layout().resultsVisible) {
+      <div class="splitter horizontal" role="separator" tabindex="0" aria-label="Altura de resultados"
+        aria-orientation="horizontal" aria-controls="results" [attr.aria-valuemin]="limits.resultsHeight.min"
+        [attr.aria-valuemax]="limits.resultsHeight.max" [attr.aria-valuenow]="layout().resultsHeight"
+        (pointerdown)="startDrag($event, 'resultsHeight', results)"
+        (lostpointercapture)="finishDrag($event)"
+        (keydown)="resizeWithKeyboard($event, 'resultsHeight')"></div>
+      <section id="results" #results class="results" aria-label="Panel de resultados">
+        <div class="pane-heading results-heading">
+          <div class="output-switch" role="group" aria-label="Vista de salida">
+            <button type="button" [attr.aria-pressed]="output() === 'results'" (click)="output.set('results')">
+              <lucide-icon name="table-2" [size]="15" aria-hidden="true" /> Resultados
+            </button>
+            <button type="button" [disabled]="!!tableBrowse()" [attr.aria-pressed]="output() === 'messages'" (click)="showMessages()">
+              <lucide-icon name="square-terminal" [size]="15" aria-hidden="true" /> Mensajes
+            </button>
+            @if (execution.result()?.output) {
+              <button type="button" [disabled]="!!tableBrowse()" [attr.aria-pressed]="output() === 'dbms'" (click)="output.set('dbms')">DBMS_OUTPUT</button>
+            }
+          </div>
+          <button class="icon-button compact" type="button" title="Ocultar resultados" aria-label="Ocultar resultados"
+            (click)="togglePanel('resultsVisible')"><lucide-icon name="x" [size]="15" aria-hidden="true" /></button>
+        </div>
+        @if (tableBrowse(); as request) {
+          <div class="execution-output">
+            @for (entry of [request]; track entry) {
+              <sql-studio-result-grid [table]="entry.table" [profileId]="entry.profile" [profileLabel]="profileName(entry.profile)" [theme]="layout().theme" [executionBusy]="execution.busy()" />
+            }
+          </div>
+        } @else if (execution.result() || execution.busy() || execution.message()) {
+          <div class="execution-output">
+            <div class="execution-summary" role="status">
+              <strong>{{ execution.profileLabel() }}</strong>
+              @if (execution.result(); as run) {
+                <span>{{ run.statements.length }} completadas o intentadas · {{ run.elapsedMs }} ms
+                  @if (run.cancelled) { · Ejecución cancelada }
+                  @if (run.historyWarning) { · {{ run.historyWarning }} }
+                </span>
+              } @else if (execution.busy()) {
+                <span>{{ execution.cancelling() ? 'Solicitando cancelación…' : 'Procesando…' }}</span>
+              }
+              @if (execution.message()) { <span>{{ execution.message() }}</span> }
+            </div>
+            @if (execution.result(); as run) {
+              @if (output() === 'dbms' && run.output; as buffer) {
+                <sql-studio-dbms-output [buffer]="buffer" />
+              } @else if (output() === 'messages') {
+                <ol class="execution-log">
+                  @for (statement of run.statements; track $index) {
+                    <li [class.failed]="statement.status !== 'ok'">
+                      <strong>{{ statement.verb }}@if (statement.line) { · línea {{ statement.line }} }</strong>
+                      {{ execution.summary(statement) }}
+                      @if (statement.message) { <pre>{{ statement.message }}</pre> }
+                      @if (statement.implicitCommit) { <p>El DDL puede confirmar cambios pendientes.</p> }
+                    </li>
+                  }
+                </ol>
+              } @else {
+                @if (run.statements.length > 1) {
+                  <label class="statement-picker">Sentencia
+                    <select [ngModel]="execution.selected()" (ngModelChange)="selectStatement(+$event)">
+                      @for (statement of run.statements; track $index) {
+                        <option [ngValue]="$index">{{ $index + 1 }} · {{ statement.verb }} · línea {{ statement.line }}</option>
+                      }
+                    </select>
+                  </label>
+                }
+                @if (execution.statement(); as statement) {
+                  <p class="statement-summary" [class.failed]="statement.status !== 'ok'">{{ execution.summary(statement) }}</p>
+                  @if (statement.implicitCommit) { <p class="statement-summary">El DDL puede confirmar cambios pendientes.</p> }
+                  @if (statement.message) { <pre class="failed">{{ statement.message }}</pre> }
+                  @if (statement.columns) {
+                    @for (query of [statement]; track query) {
+                      <sql-studio-result-grid [statement]="query" [profileId]="execution.profileId()" [profileLabel]="execution.profileLabel()" [theme]="layout().theme" [executionBusy]="execution.busy()" />
+                    }
+                  }
+                  @if (statement.outBinds) {
+                    <pre>{{ statement.outBinds | json }}</pre>
+                  }
+                }
+              }
+            }
+          </div>
+        } @else {
+          <div class="output-empty">
+            <div class="output-icon">
+              <lucide-icon [name]="output() === 'results' ? 'table-2' : 'square-terminal'" [size]="22" aria-hidden="true" />
+            </div>
+            <p>{{ output() === 'results' ? 'Sin resultados' : 'Sin mensajes' }}</p>
+          </div>
+        }
+      </section>
+    }
+  </div>
+</main>
+
+<footer class="status-bar" role="status">
+  <span class="status-connection"><span class="status-dot" [class.online]="activeConnections() > 0" aria-hidden="true"></span>{{ activeConnections() === 0 ? desktopStatus() : activeConnections() === 1 ? '1 sesión activa' : activeConnections() + ' sesiones activas' }}</span>
+  <div class="status-end">
+    @if (cursor().active) {
+      <span>Lín. {{ cursor().line }}, col. {{ cursor().column }}</span><span>{{ workbench.plsqlActive() ? 'PL/SQL' : 'SQL' }}</span>
+    }
+    @if (version()) {
+      <span class="version">v{{ version() }}</span>
+    }
+  </div>
+</footer>
+
+<dialog #executionDialog class="execution-dialog" aria-labelledby="execution-title"
+  (cancel)="execution.prepared.set(null)">
+  @if (execution.prepared(); as draft) {
+    <form (ngSubmit)="execution.confirm() && executionDialog.close()">
+      <h2 id="execution-title">Ejecutar en {{ draft.label }}</h2>
+      @if (draft.plan.implicitCommitLines.length) {
+        <p class="ddl-warning" role="alert">El DDL puede confirmar cambios pendientes incluso si falla.
+          Revisa las líneas {{ draft.plan.implicitCommitLines.join(', ') }} antes de continuar.</p>
+      }
+      @if (draft.plan.destructiveLines.length) {
+        <p class="ddl-warning" role="alert">Revisa las líneas {{ draft.plan.destructiveLines.join(', ') }}. La operación puede modificar datos, permisos o la sesión.</p>
+      }
+      @for (bind of draft.fields; track bind.name) {
+        <fieldset class="bind-fields">
+          <legend>:{{ bind.name }}</legend>
+          <label>Tipo
+            <select [name]="'type-' + bind.name" [(ngModel)]="bind.type">
+              <option value="text">Texto</option><option value="number">Número</option><option value="null">NULL</option>
+            </select>
+          </label>
+          <label>Dirección
+            <select [name]="'direction-' + bind.name" [(ngModel)]="bind.direction" [disabled]="bind.type === 'null'">
+              <option value="in">IN</option><option value="out">OUT</option><option value="inout">IN OUT</option>
+            </select>
+          </label>
+          @if (bind.type !== 'null' && bind.direction !== 'out') {
+            <label>Valor<input [name]="'value-' + bind.name" [(ngModel)]="bind.value" autocomplete="off" /></label>
+          }
+        </fieldset>
+      }
+      @if (execution.formError()) { <p class="failed" role="alert">{{ execution.formError() }}</p> }
+      <div class="execution-dialog-actions">
+        <button type="button" (click)="execution.prepared.set(null); executionDialog.close()">Cancelar</button>
+        <button class="new-query" type="submit">Confirmar ejecución</button>
+      </div>
+    </form>
+  }
+</dialog>
+
+<sql-studio-import-wizard #importWizard [profiles]="connectedProfiles()" />
+
+<sql-studio-procedure-runner #routineRunner [profiles]="connectionProfiles()" [captureOutput]="execution.captureOutput()" />
+
+<sql-studio-tools #advanced [profiles]="connectedProfiles()"
+  (openSql)="workbench.newTab($event)" (openSource)="workbench.openPlsql($event)" />

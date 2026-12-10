@@ -1,0 +1,107 @@
+<div class="grid-tools" role="group" aria-label="Herramientas de la grilla">
+  @if (grid(); as table) {
+    <strong>{{ table.owner }}.{{ table.name }}</strong>
+    @if (profileLabel) { <span class="identity">{{ profileLabel }}</span> }
+    <span class="identity">Identidad {{ table.identity }}</span>
+    <button type="button" [disabled]="busy() || executionBusy" (click)="refresh()">Actualizar</button>
+    <button type="button" [disabled]="busy() || executionBusy" (click)="add()">Agregar fila</button>
+    <button type="button" [disabled]="!chosen().length || busy() || executionBusy" (click)="deleteSelection()">Eliminar</button>
+    <button type="button" [disabled]="busy() || executionBusy" (click)="paste()">Pegar</button>
+    <button class="accent" type="button" [disabled]="!draft().size || busy() || executionBusy" (click)="showPreview()">
+      Previsualizar cambios @if (draft().size) { ({{ draft().size }}) }
+    </button>
+    @if (draft().size) {
+      <button type="button" [disabled]="busy() || executionBusy" (click)="discard()">Descartar</button>
+    }
+  } @else {
+    <span class="identity">Solo lectura</span>
+    @if (table || statement?.table) {
+      <button type="button" [disabled]="busy() || executionBusy" (click)="open()">Editar datos de la tabla</button>
+    }
+  }
+  <button type="button" [disabled]="!data().length" (click)="copy()">Copiar</button>
+  <button type="button" [disabled]="!definitions().length || busy()" (click)="showExport()">Exportar…</button>
+</div>
+
+@if (busy() || status()) {
+  <p class="grid-status" role="status">{{ busy() ? 'Consultando Oracle…' : status() }}</p>
+}
+
+@if (definitions().length) {
+  <ag-grid-angular class="result-grid" aria-label="Resultados tabulares"
+    [theme]="theme === 'dark' ? darkTheme : themeQuartz" [rowData]="data()" [columnDefs]="definitions()"
+    [getRowId]="getRowId" [rowSelection]="selection" [pagination]="true" [paginationPageSize]="20"
+    [paginationPageSizeSelector]="[10, 20, 50, 100]" [readOnlyEdit]="true"
+    (gridReady)="onReady($event)" (cellClicked)="clickCell($event)" (cellEditRequest)="edit($event)"
+    (selectionChanged)="selectionChanged()" />
+}
+
+@if (grid()?.truncated || (!grid() && statement?.truncated)) {
+  <p class="grid-status">Vista previa limitada. La paginación recorre las filas cargadas.</p>
+}
+
+<dialog #preview aria-labelledby="grid-preview-title">
+  @if (grid(); as table) {
+    <h2 id="grid-preview-title">Cambios en {{ table.owner }}.{{ table.name }}</h2>
+    <p>La confirmación aplica las operaciones en la transacción actual. El COMMIT es independiente.</p>
+    <ol class="change-list">
+      @for (entry of changeList(); track entry[0]) {
+        <li>
+          @switch (entry[1].action) {
+            @case ('insert') { <strong>Agregar fila</strong> }
+            @case ('update') { <strong>Actualizar fila</strong> }
+            @case ('delete') { <strong>Eliminar fila</strong> }
+          }
+          @if (entry[1].action === 'delete') {
+            <dl>
+              @for (column of table.columns; track $index) {
+                <dt>{{ column.name }}</dt><dd>{{ previous(entry[0], $index) }}</dd>
+              }
+            </dl>
+          } @else {
+            <dl>
+              @for (change of entry[1].values; track change.column) {
+                <dt>{{ table.columns[change.column].name }}</dt>
+                <dd>
+                  @if (entry[1].action === 'update') { <del>{{ previous(entry[0], change.column) }}</del> }
+                  <ins>{{ shown(change.value) }}</ins>
+                </dd>
+              }
+            </dl>
+          }
+        </li>
+      }
+    </ol>
+    <div class="grid-tools">
+      <button type="button" (click)="preview.close()">Cancelar</button>
+      <button class="accent" type="button" [disabled]="busy() || executionBusy" (click)="apply()">Confirmar y aplicar</button>
+    </div>
+  }
+</dialog>
+
+<dialog #exportOptions aria-labelledby="export-title" (cancel)="busy() && $event.preventDefault()">
+  <form (ngSubmit)="saveExport()">
+    <h2 id="export-title">Exportar resultados</h2>
+    <label>Formato
+      <select name="format" [(ngModel)]="exportFormat" [disabled]="busy()">
+        <option value="xlsx">Excel (.xlsx)</option><option value="csv">CSV</option><option value="json">JSON</option>
+        <option value="insert">Script INSERT</option><option value="create">Script CREATE TABLE</option>
+      </select>
+    </label>
+    <label>Filas
+      <select name="scope" [(ngModel)]="exportScope" [disabled]="busy()">
+        <option value="visible">Filas filtradas de todas las páginas</option>
+        <option value="selected" [disabled]="!chosen().length">Solo seleccionadas ({{ chosen().length }})</option>
+      </select>
+    </label>
+    @if (exportFormat === 'insert' || exportFormat === 'create') {
+      <label>Esquema opcional<input name="schema" [(ngModel)]="exportOwner" maxlength="128" [disabled]="busy()" /></label>
+      <label>Nombre de tabla<input name="table" [(ngModel)]="exportTable" maxlength="128" required [disabled]="busy()" /></label>
+    }
+    @if (status()) { <p role="status">{{ status() }}</p> }
+    <div class="grid-tools">
+      <button type="button" [disabled]="busy()" (click)="exportOptions.close()">Cancelar</button>
+      <button class="accent" type="submit" [disabled]="busy()">Guardar exportación</button>
+    </div>
+  </form>
+</dialog>

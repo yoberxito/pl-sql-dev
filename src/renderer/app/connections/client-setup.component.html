@@ -1,0 +1,28 @@
+<dialog #wizard aria-labelledby="client-wizard-title" (cancel)="cancel($event)">
+  <header class="dialog-heading">
+    <h2 id="client-wizard-title">Configurar Oracle Instant Client</h2>
+  </header>
+  <div class="dialog-body client-setup">
+    <ol>
+      <li>Obtén Oracle Instant Client Basic desde Oracle y revisa su licencia y la compatibilidad con tu servidor.</li>
+      <li>Elige la carpeta descomprimida o usa el cliente que ya reconoce el sistema. En Windows, elige la carpeta que contiene <code>oci.dll</code> x64.</li>
+      <li>Comprueba que el cliente carga y, al volver al perfil, usa <strong>Probar conexión</strong> para verificar el servidor.</li>
+    </ol>
+    <label>Ubicación del cliente
+      <input [value]="directory()" readonly placeholder="Cliente del sistema" />
+    </label>
+    <div class="client-choices">
+      <button type="button" (click)="choose()" [disabled]="pending()">Elegir carpeta</button>
+      <button type="button" (click)="useSystem()" [disabled]="pending() || !directory()">Usar cliente del sistema</button>
+      <button type="button" (click)="check()" [disabled]="pending()">Comprobar cliente</button>
+    </div>
+    @if (pending() || status()) {
+      <p class="feedback" [class.error]="failed()" role="status">{{ pending() ? 'Comprobando…' : status() }}</p>
+    }
+  </div>
+  <footer class="dialog-actions">
+    <span class="spacer"></span>
+    <button type="button" (click)="cancel()" [disabled]="pending()">Cancelar</button>
+    <button type="button" class="primary" (click)="accept()" [disabled]="pending()">Usar en este perfil</button>
+  </footer>
+</dialog>

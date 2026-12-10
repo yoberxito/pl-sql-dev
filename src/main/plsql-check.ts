@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import type { BrowserWindow } from 'electron';
+import type { PlsqlRef } from '../shared/plsql';
+import type { OracleBinds, OracleExecuteResult } from './connections/oracle-driver';
+import { compileDefinition, definitionHeader } from './plsql/definition';
+import * as queries from './plsql/queries';
+
+export function createPlsqlFixture(owner: string) {
+  const procedure = 'PROCEDURE DEMO_PROCEDURE';
+  const body = new Map([
+    ['PACKAGE', 'PACKAGE DEMO_PACKAGE AS PROCEDURE CALC; END;'],
+    ['PACKAGE BODY', 'PACKAGE BODY DEMO_PACKAGE AS PROCEDURE CALC IS BEGIN NULL; END; END;'],
+    ['PROCEDURE', procedure + '(P_IN IN VARCHAR2, P_OUT OUT NUMBER, P_COUNT IN OUT NUMBER) AS\nBEGIN\n  NULL;\nEND;'],
+    ['FUNCTION', 'FUNCTION DEMO_FUNCTION RETURN NUMBER IS BEGIN RETURN 1; END;'],
+    ['TRIGGER', 'TRIGGER DEMO_TRIGGER BEFORE INSERT ON EMPLOYEES BEGIN NULL; END;'],
+  ]);
+  const argument = (id: number, name: string | null, position: number, type: string | null, direction: string, defaulted = 'N') =>
+    ({ id, name, position, type, direction, defaulted, typeOwner: null });
+  const oracleError = (code: string) => Object.assign(new Error(code), { code });
+
+  return <Row>(sql: string, binds: OracleBinds, autoCommit?: boolean): OracleExecuteResult<Row> | undefined => {
+    const rows = (items: unknown[]): OracleExecuteResult<Row> => ({ rows: items as Row[] });
+    if (Object.values(queries).some(query => query === sql)) {
+      assert.equal(autoCommit, false);
+      if (binds.owner !== owner || typeof binds.kind !== 'string') return rows([]);
+      const name = binds.kind === 'PACKAGE BODY' ? 'DEMO_PACKAGE' : `DEMO_${binds.kind}`;
+      const stored = binds.name === name ? body.get(binds.kind) : undefined;
+      if (!stored) return rows([]);
+      if (sql === queries.source) return rows(stored.split(/(?<=\n)/).map((text, index) => ({ line: index + 1, text })));
+      const invalid = stored.includes('DIAGNOSTIC_TEST');
+      if (sql === queries.status) return rows([{ status: invalid ? 'INVALID' : 'VALID' }]);
+      if (sql === queries.errors) return rows(invalid ? [
+        { line: 3, column: 5, severity: 'ERROR', message: 'PLS-00201: DIAGNOSTIC_TEST' },
+        { line: 0, column: 0, severity: 'WARNING', message: 'PLW-06009: aviso de prueba' },
+      ] : []);
+      if (sql === queries.editionable) throw oracleError('ORA-00904');
+      if (sql === queries.routines) return rows(binds.kind === 'PROCEDURE'
+        ? [{ id: 1, name, overload: null }]
+        : [{ id: 1, name: 'CALC', overload: null }, { id: 2, name: 'GET_VALUE', overload: null }]);
+      return rows(binds.kind === 'PROCEDURE' ? [
+        argument(1, 'P_IN', 1, 'VARCHAR2', 'IN'),
+        argument(1, 'P_OUT', 2, 'NUMBER', 'OUT'),
+        argument(1, 'P_COUNT', 3, 'NUMBER', 'IN/OUT'),
+      ] : [argument(1, 'P_FLAG', 1, 'VARCHAR2', 'IN', 'Y'), argument(2, null, 0, 'NUMBER', 'OUT')]);
+    }
+
+    const ddl = sql.match(/^CREATE OR REPLACE PROCEDURE "([^"]+)"\."DEMO_PROCEDURE"([\s\S]*)$/);
+    if (ddl) {
+      assert.equal(autoCommit, false);
+      assert.equal(ddl[1], owner);
+      body.set('PROCEDURE', procedure + ddl[2]);
+      if (ddl[2].includes('DIAGNOSTIC_TEST')) throw oracleError('ORA-24344');
+      return {};
+    }
+    if (sql.includes(`"${owner}"."DEMO_PROCEDURE"(`)) {
+      assert.equal(autoCommit, false);
+      assert.match(sql, /"P_IN" => v1, "P_OUT" => v2, "P_COUNT" => v3/);
+      assert.deepEqual(Object.keys(binds), ['i1', 'o2', 'i3', 'o3']);
+      assert.equal(typeof binds.i1 === 'object' && binds.i1?.val, "Texto ' con comillas");
+      assert.ok(!sql.includes("Texto ' con comillas"));
+      return { outBinds: { o2: '12345678901234567890', o3: '8' } };
+    }
+    if (sql.includes(`"${owner}"."DEMO_PACKAGE"."CALC"(`)) {
+      assert.equal(autoCommit, false);
+      assert.match(sql, /"CALC"\(\);/);
+      assert.deepEqual(binds, {});
+      return {};
+    }
+    return undefined;
+  };
+}
+
+export async function verifyPlsql(window: BrowserWindow): Promise<void> {
+  const ref: PlsqlRef = { owner: 'Mixed', name: 'Demo', kind: 'PACKAGE BODY' };
+  const source = '/* cabecera */\nPACKAGE BODY "Demo" AS END;\n/';
+  assert.equal(compileDefinition(source, ref, 'Y'), '/* cabecera */\nCREATE OR REPLACE EDITIONABLE PACKAGE BODY "Mixed"."Demo" AS END;');
+  assert.ok(definitionHeader('PACKAGE BODY "Demo" WRAPPED\n123', ref).wrapped);
+  assert.throws(() => compileDefinition(source + '\nDROP TABLE other;', ref), /una sola definición/);
+  assert.throws(() => compileDefinition('PACKAGE BODY "Other"."Demo" AS END;', ref), /difiere/);
+
+  await window.webContents.executeJavaScript(`(${verifyPlsqlIpc.toString()})()`);
+  await window.webContents.executeJavaScript(`(${verifyPlsqlEditor.toString()})('open')`);
+  window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'A', modifiers: ['control'] });
+  window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'A', modifiers: ['control'] });
+  await window.webContents.insertText('PROCEDURE DEMO_PROCEDURE(P_IN IN VARCHAR2, P_OUT OUT NUMBER, P_COUNT IN OUT NUMBER) AS\nBEGIN\n  P_OUT := 12345678901234567890;\n  P_COUNT := P_COUNT + 1;\nEND;');
+  await window.webContents.executeJavaScript(`(${verifyPlsqlEditor.toString()})('compile')`);
+  console.log('OK: ALL_SOURCE, compilación, ALL_ERRORS, navegación Monaco y ejecución PL/SQL con IN, OUT e IN OUT');
+}
+
+async function verifyPlsqlIpc(): Promise<void> {
+  const desktop = window.sqlStudio!;
+  const list = await desktop.connections.list();
+  const profile = list.ok && list.value.find(item => item.connected)?.id;
+  if (!profile) throw new Error('Falta la conexión para PL/SQL');
+  const api = desktop.plsql;
+  const procedure = { owner: 'HR', name: 'DEMO_PROCEDURE', kind: 'PROCEDURE' } as const;
+  for (const kind of ['PACKAGE', 'PACKAGE BODY', 'PROCEDURE', 'FUNCTION', 'TRIGGER'] as const) {
+    const name = kind === 'PACKAGE BODY' ? 'DEMO_PACKAGE' : `DEMO_${kind}`;
+    const loaded = await api.load(profile, { ...procedure, name, kind });
+    if (!loaded.ok || !loaded.value.editable || !loaded.value.source.startsWith(kind) || loaded.value.status !== 'VALID') {
+      throw new Error(`ALL_SOURCE no devolvió ${kind}`);
+    }
+  }
+  const loaded = await api.load(profile, procedure);
+  if (!loaded.ok) throw new Error(loaded.message);
+  const { source, revision } = loaded.value;
+  if ((await api.compile(profile, procedure, revision, source, false)).ok) throw new Error('Compilación sin confirmación');
+  if ((await api.compile(profile, procedure, revision, source.replace('DEMO_PROCEDURE', 'OTHER'), true)).ok) {
+    throw new Error('Se permitió compilar otro objeto');
+  }
+  const compiled = await api.compile(profile, procedure, revision, source.replace('NULL', 'DIAGNOSTIC_TEST'), true);
+  if (!compiled.ok || compiled.value.object?.status !== 'INVALID' || compiled.value.object.diagnostics[0]?.column !== 5) {
+    throw new Error(`Faltan diagnósticos de Oracle ${JSON.stringify(compiled)}`);
+  }
+  if ((await api.compile(profile, procedure, revision, source, true)).ok) throw new Error('Se permitió una revisión obsoleta');
+
+  const pack = { owner: 'HR', name: 'DEMO_PACKAGE', kind: 'PACKAGE BODY' } as const;
+  const routines = await api.routines(profile, pack);
+  if (!routines.ok || routines.value.length !== 1 || routines.value[0].name !== 'CALC') throw new Error('Firmas de paquete incorrectas');
+  const routine = routines.value[0];
+  const values = [{ position: 1, value: null, useDefault: true }];
+  if ((await api.invoke(profile, pack, routine.id, '0'.repeat(64), values)).ok) throw new Error('Se aceptó una firma obsoleta');
+  const invoked = await api.invoke(profile, pack, routine.id, routine.signature, values);
+  if (!invoked.ok || invoked.value.outputs.length) throw new Error('Falló la llamada con un parámetro predeterminado');
+}
+
+async function verifyPlsqlEditor(stage: 'open' | 'compile'): Promise<void> {
+  const waitFor = async <T>(resolve: () => T | undefined | null | false, message: string): Promise<T> => {
+    for (let attempt = 0; attempt < 150; attempt++) {
+      const result = resolve();
+      if (result) return result;
+      await new Promise(done => setTimeout(done, 30));
+    }
+    throw new Error(message);
+  };
+  const button = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+    .find(item => item.textContent?.trim() === label && item.getClientRects().length > 0);
+  if (stage === 'open') {
+    const schema = await waitFor(() => button('HR'), 'Falta el esquema HR');
+    if (schema.getAttribute('aria-expanded') !== 'true') schema.click();
+    const branch = await waitFor(() => button('Procedimientos'), 'Falta la categoría Procedimientos');
+    if (branch.getAttribute('aria-expanded') !== 'true') branch.click();
+    const actions = await waitFor(() => document.querySelector<HTMLButtonElement>('[aria-label="Acciones de DEMO_PROCEDURE"]'), 'Falta el procedimiento');
+    actions.click();
+    (await waitFor(() => button('Editar código PL/SQL'), 'No aparece la opción de edición PL/SQL')).click();
+    const diagnostic = await waitFor(() => document.querySelector<HTMLButtonElement>('.plsql-diagnostics .diagnostic'), 'Falta la lista de diagnósticos');
+    diagnostic.click();
+    await waitFor(() => document.body.innerText.includes('Lín. 3, col. 5'), 'Monaco no saltó al error');
+    return;
+  }
+  await waitFor(() => document.querySelector('.tab.active .unsaved'), 'Monaco no registró la edición del fuente');
+  (await waitFor(() => button('Compilar objeto'), 'Falta la opción para compilar')).click();
+  (await waitFor(() => button('Confirmar y compilar'), 'Falta la confirmación DDL')).click();
+  await waitFor(() => document.querySelector('.editor-status')?.textContent?.includes('VALID · 0 errores'), 'No se actualizó el estado de compilación');
+  (await waitFor(() => button('Ejecutar procedimiento…'), 'Falta la opción para abrir el ejecutor')).click();
+  for (const [position, value] of [[1, "Texto ' con comillas"], [3, '7']] as const) {
+    const input = await waitFor(() => document.querySelector<HTMLInputElement>(`#plsql-value-${position}`), 'Falta un parámetro del procedimiento');
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  (await waitFor(() => button('Ejecutar procedimiento'), 'Falta la acción de ejecución')).click();
+  await waitFor(() => {
+    const outputs = Array.from(document.querySelectorAll('dialog[open] dd')).map(item => item.textContent?.trim());
+    return outputs.join() === '12345678901234567890,8';
+  }, 'El ejecutor no mostró las salidas OUT e IN OUT');
+  button('Cerrar')?.click();
+}

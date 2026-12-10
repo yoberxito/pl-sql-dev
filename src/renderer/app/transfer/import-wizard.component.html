@@ -1,0 +1,131 @@
+<dialog #wizard aria-labelledby="import-title" (cancel)="$event.preventDefault(); close()">
+  <header><h2 id="import-title">Importar Excel o CSV</h2><button type="button" [disabled]="busy()" (click)="close()">Cerrar</button></header>
+
+  <div class="wizard-body">
+    <fieldset [disabled]="busy() || !!report()">
+      <legend>Archivo y hoja</legend>
+      <div class="fields">
+        <label>Delimitador CSV
+          <select [(ngModel)]="delimiter" (ngModelChange)="changeDelimiter()">
+            <option value=",">Coma</option><option value=";">Punto y coma</option><option [ngValue]="'\t'">Tabulador</option>
+          </select>
+        </label>
+        <button type="button" (click)="openFile()">Elegir archivo</button>
+        @if (file(); as input) {
+          <strong>{{ input.name }}</strong>
+          <label>Hoja
+            <select [(ngModel)]="sheetName" (ngModelChange)="loadSheet()">
+              @for (name of input.sheets; track name) { <option [value]="name">{{ name }}</option> }
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" [(ngModel)]="header" (ngModelChange)="loadSheet()" /> Primera fila como encabezado</label>
+        }
+      </div>
+    </fieldset>
+
+    <fieldset [disabled]="busy() || !!report()">
+      <legend>Tabla destino</legend>
+      <div class="fields">
+        <label>Sesión
+          <select [(ngModel)]="profileId" (ngModelChange)="changeProfile()">
+            @for (profile of profiles; track profile.id) { <option [value]="profile.id">{{ profile.name }}{{ profile.production ? ' · PRODUCCIÓN' : '' }}</option> }
+          </select>
+        </label>
+        <label>Esquema
+          <input [(ngModel)]="owner" (ngModelChange)="changeTarget(); tables.set([])" (blur)="suggestTables()"
+            list="import-schemas" placeholder="Esquema actual" maxlength="128" />
+          <datalist id="import-schemas">
+            @for (name of schemas(); track name) { <option [value]="name"></option> }
+          </datalist>
+        </label>
+        <label>Tabla
+          <input [(ngModel)]="tableName" (ngModelChange)="changeTarget()" list="import-tables" maxlength="128" />
+          <datalist id="import-tables">
+            @for (name of tables(); track name) { <option [value]="name"></option> }
+          </datalist>
+        </label>
+        <button type="button" [disabled]="!profileId || !tableName.trim()" (click)="loadTarget()">Cargar columnas</button>
+      </div>
+    </fieldset>
+
+    @if (sheet(); as source) {
+      @if (target(); as destination) {
+        <fieldset [disabled]="busy() || !!report()">
+          <legend>Mapeo de columnas · {{ source.count }} filas</legend>
+          <div class="mapping">
+            @for (column of destination.columns; track column.name) {
+              <label>
+                <span>{{ column.name }} <small>{{ column.oracleType }}@if (!column.nullable) { · no admite NULL }</small></span>
+                <select [attr.aria-label]="'Origen para ' + column.name" [ngModel]="mapping[column.name] ?? -1"
+                  (ngModelChange)="mapColumn(column.name, $event)">
+                  <option [ngValue]="-1">Omitir columna</option>
+                  @for (heading of source.columns; track $index) { <option [ngValue]="$index">{{ $index + 1 }} · {{ heading }}</option> }
+                </select>
+              </label>
+            }
+          </div>
+          <button type="button" (click)="check()">Validar y previsualizar</button>
+        </fieldset>
+      }
+      @if (!plan()) {
+        <h3>Vista previa del origen</h3>
+        <div class="table-box"><table>
+          <thead><tr><th>Fila</th>@for (heading of source.columns; track $index) { <th>{{ heading }}</th> }</tr></thead>
+          <tbody>@for (sample of source.samples; track sample.row) {
+            <tr><td>{{ sample.row }}</td>
+              @for (heading of source.columns; track $index) { <td>{{ sample.values[$index] ?? 'NULL' }}</td> }
+            </tr>
+          }</tbody>
+        </table></div>
+      }
+    }
+
+    @if (plan(); as checked) {
+      <h3>Vista previa validada</h3>
+      <p>{{ checked.valid }} válidas · {{ checked.invalid }} con errores</p>
+      <div class="table-box"><table>
+        <thead><tr><th>Fila</th>@for (label of checked.labels; track label) { <th>{{ label }}</th> }</tr></thead>
+        <tbody>@for (sample of checked.samples; track sample.row) {
+          <tr><td>{{ sample.row }}</td>@for (cell of sample.values; track $index) { <td>{{ cell ?? 'NULL' }}</td> }</tr>
+        }</tbody>
+      </table></div>
+      @if (!report()) {
+        <label>Si alguna fila falla
+          <select [(ngModel)]="policy" [disabled]="busy()">
+            <option value="atomic">Revertir toda la importación</option>
+            <option value="valid">Aplicar solo las filas válidas</option>
+          </select>
+        </label>
+        <p>Los cambios quedan pendientes de COMMIT en la sesión elegida.</p>
+        <button class="accent" type="button" [disabled]="busy() || !checked.valid || (policy === 'atomic' && !!checked.invalid)"
+          (click)="confirm()">Confirmar importación</button>
+      }
+    }
+
+    @if (report(); as result) {
+      <h3>Resultado de importación</h3>
+      <p>{{ result.applied }} aplicadas · {{ result.invalid }} inválidas · {{ result.failed }} rechazadas por Oracle</p>
+      @if (result.message) { <p>{{ result.message }}</p> }
+      @if (appliedProfile) {
+        <p>COMMIT o ROLLBACK afecta a todos los cambios pendientes de esta sesión.</p>
+        <div class="fields">
+          <button type="button" [disabled]="busy()" (click)="transaction('commit')">COMMIT de la sesión</button>
+          <button type="button" [disabled]="busy()" (click)="transaction('rollback')">ROLLBACK de la sesión</button>
+        </div>
+      }
+    }
+
+    @if (errors().length) {
+      <h3>Reporte de errores</h3>
+      <div class="table-box"><table>
+        <thead><tr><th>Fila</th><th>Columna</th><th>Error</th></tr></thead>
+        <tbody>@for (error of errors().slice(0, 40); track $index) {
+          <tr><td>{{ error.row }}</td><td>{{ error.column ?? '—' }}</td><td>{{ error.message }}</td></tr>
+        }</tbody>
+      </table></div>
+      @if (errors().length > 40) { <p>Se muestran 40 errores. El reporte guarda hasta 5 000 detalles.</p> }
+      <button type="button" [disabled]="busy()" (click)="saveErrors(errors())">Guardar reporte CSV</button>
+    }
+    @if (busy() || message()) { <p role="status">{{ busy() ? 'Procesando…' : message() }}</p> }
+  </div>
+</dialog>

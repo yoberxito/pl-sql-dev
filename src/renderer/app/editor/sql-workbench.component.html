@@ -1,0 +1,104 @@
+<section class="editor-area" aria-label="Consultas SQL">
+  <div class="tab-bar">
+    <div class="sql-tabs" role="tablist" aria-label="Pestañas SQL">
+      @for (tab of tabs(); track tab.id) {
+        <div class="tab" [class.active]="tab.id === activeId()">
+          <button class="tab-select" type="button" role="tab" [id]="'sql-tab-' + tab.id"
+            [attr.aria-selected]="tab.id === activeId()" aria-controls="sql-editor-panel"
+            [attr.tabindex]="tab.id === activeId() ? 0 : -1" (click)="select(tab.id)"
+            (keydown)="navigate($event, tab.id)">
+            <lucide-icon name="code-2" [size]="15" aria-hidden="true" />
+            <span [title]="name(tab)">{{ name(tab) }}</span>
+            @if (tab.dirty) { <span class="unsaved" aria-label="Cambios sin guardar" title="Cambios sin guardar">●</span> }
+          </button>
+          <button class="icon-button" type="button" [attr.aria-label]="'Cerrar consulta ' + tab.id"
+            [disabled]="busy()" (click)="close(tab)"><lucide-icon name="x" [size]="13" aria-hidden="true" /></button>
+        </div>
+      }
+    </div>
+    <button class="icon-button add-tab" type="button" title="Añadir pestaña" aria-label="Añadir pestaña"
+      [disabled]="!ready()" (click)="newTab()"><lucide-icon name="plus" [size]="17" aria-hidden="true" /></button>
+  </div>
+
+  @if (activeTab(); as tab) {
+    @if (tab.plsql; as plsql) {
+      <div class="plsql-bar" aria-label="Herramientas PL/SQL">
+        <span>{{ profileName(plsql.profile) }} @if (tab.oracleStatus) { · {{ tab.oracleStatus }} }</span>
+        <button type="button" [disabled]="busy() || !connected(plsql.profile)" (click)="reloadPlsql()">Recargar fuente</button>
+        @if (plsql.editable) {
+          <button class="accent" type="button" [disabled]="busy() || !connected(plsql.profile)" (click)="askCompile()">Compilar objeto</button>
+        } @else { <span>Solo lectura</span> }
+        @if (plsql.object.kind === 'PROCEDURE' || plsql.object.kind === 'PACKAGE' || plsql.object.kind === 'PACKAGE BODY') {
+          <button type="button" [disabled]="busy() || !connected(plsql.profile)"
+            (click)="procedureRequested.emit({ profile: plsql.profile, object: plsql.object })">Ejecutar procedimiento…</button>
+        }
+      </div>
+    }
+  }
+
+  <div #editorHost class="editor-host" id="sql-editor-panel" role="tabpanel"
+    [attr.aria-labelledby]="activeId() ? 'sql-tab-' + activeId() : null" [hidden]="!activeId()"></div>
+  @if (!activeId()) {
+    <div class="empty-editor">
+      @if (ready()) {
+        <button class="new-tab" type="button" (click)="newTab()">Nueva consulta</button>
+      } @else { <span>Cargando editor…</span> }
+    </div>
+  }
+
+  @if (activeTab()?.diagnostics; as diagnostics) {
+    @if (diagnostics.length) {
+      <div class="plsql-diagnostics" aria-label="Diagnósticos de compilación">
+        @for (item of diagnostics; track $index) {
+          <button class="diagnostic" type="button" [class.warning]="item.severity === 'WARNING'"
+            [disabled]="item.line < 1" (click)="jumpToDiagnostic(item)">
+            <span>{{ item.severity === 'WARNING' ? 'Aviso' : 'Error' }} @if (item.line > 0) { · {{ item.line }}:{{ item.column }} }</span>
+            <code>{{ item.message }}</code>
+          </button>
+        }
+      </div>
+    }
+  }
+
+  @if (status()) {
+    <div class="editor-status">
+      <span role="status">{{ status() }}</span>
+      <button class="icon-button" type="button" aria-label="Cerrar aviso del editor" (click)="status.set('')">
+        <lucide-icon name="x" [size]="13" aria-hidden="true" />
+      </button>
+    </div>
+  }
+</section>
+
+<dialog #shortcutsDialog aria-labelledby="shortcuts-heading">
+  <header>
+    <h2 id="shortcuts-heading">Atajos de teclado</h2>
+    <p>Enfoca un campo y pulsa la combinación que quieras asignar.</p>
+  </header>
+  <div class="shortcut-list">
+    @for (shortcut of shortcutActions; track shortcut.id) {
+      <label>
+        <span>{{ shortcut.label }}</span>
+        <input readonly [value]="shortcutLabel(shortcutDraft()[shortcut.id])" (keydown)="recordShortcut($event, shortcut.id)" />
+      </label>
+    }
+    @if (shortcutError()) { <p class="shortcut-error" role="alert">{{ shortcutError() }}</p> }
+  </div>
+  <footer>
+    <button type="button" (click)="resetShortcuts()">Restablecer</button>
+    <button type="button" (click)="closeShortcuts()">Cancelar</button>
+    <button class="accent" type="button" (click)="closeShortcuts(true)">Guardar atajos</button>
+  </footer>
+</dialog>
+
+<dialog #compileDialog aria-labelledby="compile-title">
+  <header>
+    <h2 id="compile-title">Confirmar compilación</h2>
+    @if (activeTab()?.plsql; as target) { <p>{{ profileName(target.profile) }} · {{ target.object.owner }}.{{ target.object.name }}</p> }
+    <p>Oracle ejecuta DDL al compilar. Los cambios pendientes de esta sesión pueden confirmarse aunque la compilación falle.</p>
+  </header>
+  <footer>
+    <button type="button" (click)="compileDialog.close()">Cancelar</button>
+    <button class="accent" type="button" (click)="compile()">Confirmar y compilar</button>
+  </footer>
+</dialog>

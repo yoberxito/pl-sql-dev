@@ -1,0 +1,124 @@
+{
+  "name": "sql-studio",
+  "version": "0.2.0",
+  "description": "Entorno de escritorio para desarrollo SQL y PL/SQL",
+  "author": "SQL Studio contributors",
+  "private": true,
+  "main": "dist/electron/main.cjs",
+  "engines": {
+    "node": "^22.12.0"
+  },
+  "scripts": {
+    "dev": "npm run build:electron && concurrently --kill-others --names angular,electron \"ng serve --host 127.0.0.1 --port 4200\" \"wait-on http-get://127.0.0.1:4200 && electron . --dev\"",
+    "build:electron": "tsc -p tsconfig.electron.json && node scripts/build-electron.mjs",
+    "build": "npm run build:electron && ng build",
+    "start": "electron .",
+    "test": "npm run build && electron . --smoke-test",
+    "test:unit": "node scripts/test-unit.mjs",
+    "test:oracle": "node scripts/test-oracle.mjs",
+    "package:win": "npm run build && electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "exceljs": "4.4.0",
+    "oracledb": "6.10.0"
+  },
+  "devDependencies": {
+    "@angular-devkit/build-angular": "18.2.21",
+    "@angular/animations": "18.2.14",
+    "@angular/cdk": "18.2.14",
+    "@angular/cli": "18.2.21",
+    "@angular/common": "18.2.14",
+    "@angular/compiler": "18.2.14",
+    "@angular/compiler-cli": "18.2.14",
+    "@angular/core": "18.2.14",
+    "@angular/forms": "18.2.14",
+    "@angular/material": "18.2.14",
+    "@angular/platform-browser": "18.2.14",
+    "@types/node": "^22.15.0",
+    "ag-grid-angular": "33.3.2",
+    "ag-grid-community": "33.3.2",
+    "concurrently": "9.2.5",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.25.12",
+    "lucide-angular": "0.468.0",
+    "monaco-editor": "0.52.2",
+    "rxjs": "7.8.2",
+    "sql-formatter": "15.6.10",
+    "tslib": "2.8.1",
+    "typescript": "5.5.4",
+    "wait-on": "8.0.5",
+    "zone.js": "0.14.10"
+  },
+  "overrides": {
+    "exceljs": {
+      "uuid": "11.1.1"
+    },
+    "@angular-devkit/build-angular": {
+      "piscina": "4.9.4"
+    }
+  },
+  "build": {
+    "appId": "dev.sqlstudio.desktop",
+    "productName": "SQL Studio",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/electron/**",
+      "dist/renderer/browser/**"
+    ],
+    "asarUnpack": [
+      "node_modules/oracledb/build/Release/*.node"
+    ],
+    "publish": null,
+    "win": {
+      "files": [
+        "!**/oracledb-*-darwin-*.node",
+        "!**/oracledb-*-linux-*.node"
+      ],
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "extraResources": [
+      {
+        "from": "docs",
+        "to": "docs",
+        "filter": [
+          "*.md"
+        ]
+      },
+      {
+        "from": "CHANGELOG.md",
+        "to": "docs/CHANGELOG.md"
+      }
+    ],
+    "nsis": {
+      "artifactName": "SQL-Studio-Setup-${version}-${arch}.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SQL Studio",
+      "uninstallDisplayName": "SQL Studio ${version}",
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerLanguages": [
+        "es_ES"
+      ],
+      "language": "3082",
+      "runAfterFinish": true
+    }
+  }
+}
