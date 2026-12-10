@@ -192,6 +192,7 @@ async function verifyGridUi(): Promise<void> {
     'No abrió el explorador de tablas');
   table.click();
   (await waitFor(() => button('Editar datos de la tabla'), 'Falta la acción para editar')).click();
+  (await waitFor(() => button('Desbloquear edición'), 'Falta el candado de la grilla')).click();
   await waitFor(() => document.querySelector('ag-grid-angular .ag-paging-panel'), 'No se dibujó la paginación de AG Grid');
   const header = await waitFor(() => document.querySelector<HTMLElement>('.ag-header-cell[col-id="field-1"] .ag-header-cell-text'),
     'No se generó la columna dinámica');
@@ -242,7 +243,7 @@ export async function verifyLockedGrid(window: BrowserWindow): Promise<void> {
   `);
   await window.webContents.insertText('select * from employees c where c.ID IN (1) for update;');
   await window.webContents.executeJavaScript(`(${verifyLockedGridUi.toString()})()`);
-  console.log('OK: FOR UPDATE con alias o sinónimo local, altas, bajas y actualización con los mismos binds');
+  console.log('OK: FOR UPDATE con alias o sinónimo local, altas, bajas, actualización y pegado tabular en AG Grid');
 }
 
 async function verifyLockedIpc(): Promise<void> {
@@ -280,17 +281,64 @@ async function verifyLockedIpc(): Promise<void> {
 async function verifyLockedGridUi(): Promise<void> {
   const byText = (selector: string, name: string) => [...document.querySelectorAll<HTMLButtonElement>(selector)]
     .find(button => button.textContent?.trim() === name);
+  const gridRows = () => [...document.querySelectorAll('.ag-center-cols-container .ag-row')]
+    .sort((left, right) => Number(left.getAttribute('row-index')) - Number(right.getAttribute('row-index')));
+  const cell = (row: Element, index: number) => row.querySelector<HTMLElement>(`[col-id="field-${index}"]`);
+  const paste = async (tsv: string, message: string, checkbox?: HTMLInputElement) => {
+    const result = await window.sqlStudio!.grid.writeClipboard(tsv);
+    if (!result.ok) throw new Error(result.message);
+    const button = byText('.grid-tools button', 'Pegar');
+    if (!button || button.disabled) throw new Error('Pegar no está habilitado en FOR UPDATE');
+    if (checkbox) {
+      checkbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, bubbles: true, cancelable: true }));
+    } else button.click();
+    for (let attempt = 0; attempt < 120; attempt++) {
+      if (document.querySelector('.grid-status')?.textContent?.includes(message)) return;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error(`Aviso de pegado inesperado: ${document.querySelector('.grid-status')?.textContent}`);
+  };
   byText('.toolbar button', 'Ejecutar')?.click();
   for (let attempt = 0; attempt < 120; attempt++) {
     const add = byText('.grid-tools button', 'Agregar fila');
     const remove = byText('.grid-tools button', 'Eliminar');
-    if (add && !add.disabled && remove && document.querySelector('.grid-tools')?.textContent?.includes('FOR UPDATE')) {
-      const saved = document.querySelectorAll('.ag-center-cols-container .ag-row').length;
+    const unlock = byText('.grid-tools button', 'Desbloquear edición');
+    if (add && remove && unlock && !unlock.disabled && document.querySelector('.grid-tools')?.textContent?.includes('FOR UPDATE')) {
+      const saved = gridRows().length;
       if (!saved) continue;
+      if (!add.disabled || !byText('.grid-tools button', 'Pegar')?.disabled) throw new Error('La grilla se abrió desbloqueada');
+      unlock.click();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      if (add.disabled) throw new Error('El candado no habilitó la edición');
+      const idCell = cell(gridRows()[0], 0);
+      if (!idCell) throw new Error('Falta la clave visible en FOR UPDATE');
+      const originalName = cell(gridRows()[0], 1)?.textContent;
+      idCell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+      idCell.click();
+      await paste('9\tNombre nuevo\t2026-12-10\t\t\t\tSobra', 'desde esa celda caben 6');
+      await paste('9\tNombre nuevo', 'Columnas protegidas omitidas: ID');
+      if (cell(gridRows()[0], 0)?.textContent !== '1' || cell(gridRows()[0], 1)?.textContent !== 'Nombre nuevo') {
+        throw new Error('El pegado movió las columnas o cambió la clave protegida');
+      }
+      byText('.grid-tools button', 'Descartar')?.click();
+      await new Promise(resolve => setTimeout(resolve, 80));
       add.click();
       await new Promise(resolve => setTimeout(resolve, 100));
-      if (document.querySelectorAll('.ag-center-cols-container .ag-row').length !== saved + 1) {
+      if (gridRows().length !== saved + 1) {
         throw new Error('Agregar fila no añadió una fila local en FOR UPDATE');
+      }
+      const checkbox = document.querySelector<HTMLInputElement>('.ag-row[row-index="0"] input[type="checkbox"]');
+      if (!checkbox) throw new Error('Falta la casilla de selección en la fila nueva');
+      checkbox.click();
+      await paste('71\t000123\t\r\n72\tDos\t2026-12-10\r\n', 'Pegado en 2 filas', checkbox);
+      await new Promise(resolve => setTimeout(resolve, 80));
+      const [first, second, original] = gridRows();
+      if (gridRows().length !== saved + 2 || cell(first, 0)?.textContent !== '71'
+        || cell(first, 1)?.textContent !== '000123' || cell(first, 2)?.textContent !== 'NULL'
+        || cell(second, 0)?.textContent !== '72' || cell(second, 1)?.textContent !== 'Dos'
+        || cell(second, 2)?.textContent !== '2026-12-10' || cell(original, 1)?.textContent !== originalName) {
+        throw new Error(`Valores inesperados al pegar Excel: ${JSON.stringify(gridRows().map(row =>
+          [0, 1, 2].map(index => cell(row, index)?.textContent)))}`);
       }
       const selectAll = document.querySelector<HTMLInputElement>('ag-grid-angular .ag-header input[type="checkbox"]');
       if (!selectAll) throw new Error('Faltan las casillas de selección en FOR UPDATE');
@@ -302,8 +350,29 @@ async function verifyLockedGridUi(): Promise<void> {
       const preview = [...document.querySelectorAll<HTMLButtonElement>('.grid-tools button')]
         .find(button => button.textContent?.includes('Previsualizar cambios'));
       if (preview?.disabled !== false) throw new Error('Eliminar no preparó la baja');
-      byText('.grid-tools button', 'Descartar')?.click();
-      return;
+      const commit = byText('.grid-tools button', 'COMMIT');
+      const rollback = byText('.grid-tools button', 'ROLLBACK');
+      if (!commit || commit.disabled || !rollback || rollback.disabled) throw new Error('Faltan las acciones de transacción en la grilla');
+      commit.click();
+      await new Promise(resolve => setTimeout(resolve, 25));
+      if (!document.querySelector('.grid-status')?.textContent?.includes('antes del COMMIT')) {
+        throw new Error('COMMIT no detectó las ediciones pendientes de aplicar');
+      }
+      const confirm = window.confirm;
+      try { window.confirm = () => true; rollback.click(); } finally { window.confirm = confirm; }
+      for (let wait = 0; wait < 120; wait++) {
+        if (!gridRows().length && unlock.disabled && document.querySelector('.grid-status')?.textContent?.includes('ROLLBACK completado')) break;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      if (gridRows().length || !unlock.disabled || !document.querySelector('.grid-status')?.textContent?.includes('ROLLBACK completado')) {
+        throw new Error(`ROLLBACK no limpió la vista de FOR UPDATE (${gridRows().length} filas, bloqueo ${unlock.disabled}): ${document.querySelector('.grid-status')?.textContent}`);
+      }
+      commit.click();
+      for (let wait = 0; wait < 120; wait++) {
+        if (document.querySelector('.grid-status')?.textContent?.includes('COMMIT completado')) return;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      throw new Error('COMMIT de la grilla no se completó');
     }
     await new Promise(resolve => setTimeout(resolve, 25));
   }

@@ -4,6 +4,8 @@
 .grid-tools button:hover:not(:disabled) { background: var(--hover); }
 .grid-tools button:disabled { opacity: .5; cursor: default; }
 .grid-tools .accent { background: var(--accent-surface); color: var(--accent); }
+.edit-lock { display: inline-flex; align-items: center; gap: 4px; }
+.edit-lock lucide-icon { display: inline-flex; }
 .identity, .grid-status { color: var(--muted); }
 .grid-status { margin: 4px 0; }
 .result-grid { display: block; width: 100%; height: clamp(230px, 32vh, 370px); }

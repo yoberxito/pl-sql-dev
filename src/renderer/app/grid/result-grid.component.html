@@ -4,16 +4,23 @@
     @if (profileLabel) { <span class="identity">{{ profileLabel }}</span> }
     <span class="identity">Identidad {{ table.identity }}</span>
     @if (statement?.grid) { <span class="identity">FOR UPDATE</span> }
+    <button type="button" class="edit-lock" [class.accent]="unlocked()" [attr.aria-pressed]="unlocked()"
+      [disabled]="needsRefresh() || busy() || executionBusy" (click)="toggleEditing()">
+      <lucide-icon [name]="unlocked() ? 'lock-open' : 'lock'" [size]="14" aria-hidden="true" />
+      {{ unlocked() ? 'Bloquear edición' : 'Desbloquear edición' }}
+    </button>
     <button type="button" [disabled]="busy() || executionBusy" (click)="refresh()">Actualizar</button>
-    <button type="button" [disabled]="busy() || executionBusy" (click)="add()">Agregar fila</button>
-    <button type="button" [disabled]="!chosen().length || busy() || executionBusy" (click)="deleteSelection()">Eliminar</button>
-    <button type="button" [disabled]="busy() || executionBusy" (click)="paste()">Pegar</button>
-    <button class="accent" type="button" [disabled]="!draft().size || busy() || executionBusy" (click)="showPreview()">
+    <button type="button" [disabled]="!unlocked() || busy() || executionBusy" (click)="add()">Agregar fila</button>
+    <button type="button" [disabled]="!unlocked() || !chosen().length || busy() || executionBusy" (click)="deleteSelection()">Eliminar</button>
+    <button type="button" [disabled]="!unlocked() || busy() || executionBusy" (click)="paste()">Pegar</button>
+    <button class="accent" type="button" [disabled]="!unlocked() || !draft().size || busy() || executionBusy" (click)="showPreview()">
       Previsualizar cambios @if (draft().size) { ({{ draft().size }}) }
     </button>
     @if (draft().size) {
       <button type="button" [disabled]="busy() || executionBusy" (click)="discard()">Descartar</button>
     }
+    <button type="button" [disabled]="!profileId || busy() || executionBusy" (click)="transaction('commit')">COMMIT</button>
+    <button type="button" [disabled]="!profileId || busy() || executionBusy" (click)="transaction('rollback')">ROLLBACK</button>
   } @else {
     <span class="identity">Solo lectura</span>
     @if (statement?.readOnlyReason; as reason) { <span class="identity">{{ reason }}</span> }
@@ -22,7 +29,7 @@
     }
   }
   <button type="button" [disabled]="!data().length" (click)="copy()">Copiar</button>
-  <button type="button" [disabled]="!definitions().length || busy()" (click)="showExport()">Exportar…</button>
+  <button type="button" [disabled]="!definitions().length || needsRefresh() || busy()" (click)="showExport()">Exportar…</button>
 </div>
 
 @if (busy() || status()) {
@@ -35,7 +42,7 @@
     [getRowId]="getRowId" [rowSelection]="selection" [pagination]="true" [paginationPageSize]="20"
     [paginationPageSizeSelector]="[10, 20, 50, 100]" [readOnlyEdit]="true"
     (gridReady)="onReady($event)" (cellClicked)="clickCell($event)" (cellEditRequest)="edit($event)"
-    (selectionChanged)="selectionChanged()" />
+    (selectionChanged)="selectionChanged()" (keydown)="pasteFromRowSelection($event)" />
 }
 
 @if (grid()?.truncated || (!grid() && statement?.truncated)) {

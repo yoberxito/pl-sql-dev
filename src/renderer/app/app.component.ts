@@ -98,6 +98,10 @@ export class AppComponent implements OnInit {
     return profile?.production ? `${profile.name} · PRODUCCIÓN` : profile?.name;
   }
 
+  isProduction(id: string | undefined): boolean {
+    return this.connectionProfiles().some(profile => profile.id === id && profile.production);
+  }
+
   openTable(request: { profile: string; table: TableRef }): void {
     if (!this.leaveGrid()) return;
     this.tableBrowse.set(request);

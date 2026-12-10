@@ -159,7 +159,7 @@
         @if (tableBrowse(); as request) {
           <div class="execution-output">
             @for (entry of [request]; track entry) {
-              <sql-studio-result-grid [table]="entry.table" [profileId]="entry.profile" [profileLabel]="profileName(entry.profile)" [theme]="layout().theme" [executionBusy]="execution.busy()" />
+              <sql-studio-result-grid [table]="entry.table" [profileId]="entry.profile" [profileLabel]="profileName(entry.profile)" [production]="isProduction(entry.profile)" [theme]="layout().theme" [executionBusy]="execution.busy()" />
             }
           </div>
         } @else if (execution.result() || execution.busy() || execution.message()) {
@@ -206,7 +206,7 @@
                   @if (statement.message) { <pre class="failed">{{ statement.message }}</pre> }
                   @if (statement.columns) {
                     @for (query of [statement]; track query) {
-                      <sql-studio-result-grid [statement]="query" [profileId]="execution.profileId()" [profileLabel]="execution.profileLabel()" [theme]="layout().theme" [executionBusy]="execution.busy()" />
+                      <sql-studio-result-grid [statement]="query" [profileId]="execution.profileId()" [profileLabel]="execution.profileLabel()" [production]="isProduction(execution.profileId())" [theme]="layout().theme" [executionBusy]="execution.busy()" />
                     }
                   }
                   @if (statement.outBinds) {
