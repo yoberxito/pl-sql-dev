@@ -3,7 +3,7 @@ import type { BrowserWindow } from 'electron';
 import { decodeTsv, encodeTsv } from '../renderer/app/grid/tsv';
 import type { OracleBinds, OracleExecuteResult } from './connections/oracle-driver';
 import * as metadata from './grid/metadata';
-import { simpleSelectTable } from './grid/table-ref';
+import { lockedSelectTable, simpleSelectTable } from './grid/table-ref';
 import { quoteIdentifier, valueBind, type GridConstants } from './grid/values';
 
 export function createGridFixture(owner: string) {
@@ -37,7 +37,16 @@ export function createGridFixture(owner: string) {
       if (/^SAVEPOINT SS[GI]_/.test(sql)) { saved = rows.map(row => [...row]); return {}; }
       if (/^ROLLBACK TO SAVEPOINT SS[GI]_/.test(sql)) { rows = saved; return {}; }
       if (sql.includes(`FROM ${unkeyed} WHERE ROWNUM`)) return data([['1', 'ROWID test', null, null, null, null, rowId]]);
-      if (sql.includes(`FROM ${qualified} WHERE ROWNUM`)) return data(rows.map(row => [...row]).slice(0, options.maxRows));
+      if (sql.includes(`FROM ${qualified} WHERE ROWNUM`)) {
+        if (/FOR UPDATE(?: NOWAIT)?$/.test(sql)) {
+          assert.equal(options.autoCommit, false);
+          const filter = /ID IN \((:\w+|\d+)\)/i.exec(sql)?.[1];
+          assert.ok(filter, 'La consulta editable debe conservar el filtro');
+          const id = filter.startsWith(':') ? Number(bindValue(binds[filter.slice(1).toUpperCase()])) : Number(filter);
+          return data(rows.filter(row => Number(row[0]) === id).map(row => [...row]));
+        }
+        return data(rows.map(row => [...row]).slice(0, options.maxRows));
+      }
       if (sql.includes(' FOR UPDATE NOWAIT')) {
         assert.equal(options.autoCommit, false);
         if (sql.includes(unkeyed)) {
@@ -91,6 +100,14 @@ export async function verifyGrid(window: BrowserWindow): Promise<void> {
   assert.deepEqual(simpleSelectTable('select * from "A"."B"'), { owner: 'A', name: 'B' });
   assert.equal(simpleSelectTable('select * from A join B on A.i=B.i'), undefined);
   assert.equal(simpleSelectTable('select sum(i) from A'), undefined);
+  assert.deepEqual(lockedSelectTable(`select * from "HR"."EMPLOYEES" where id in (1, 2) and name='FOR UPDATE' for update nowait`), {
+    table: { owner: 'HR', name: 'EMPLOYEES' }, predicate: "id in (1, 2) and name='FOR UPDATE'", lock: 'FOR UPDATE NOWAIT',
+  });
+  assert.equal(lockedSelectTable('select * from A for update wait 12')?.lock, 'FOR UPDATE WAIT 12');
+  assert.equal(lockedSelectTable('select * from A where id=1 order by id for update'), undefined);
+  assert.equal(lockedSelectTable('select * from A where id=1 union select * from B for update'), undefined);
+  assert.equal(lockedSelectTable('select * from A join B on A.i=B.i for update'), undefined);
+  assert.equal(lockedSelectTable("select * from A where code='FOR UPDATE'"), undefined);
   assert.equal(quoteIdentifier('X"Y'), '"X""Y"');
   const driver: GridConstants = { OUT_FORMAT_OBJECT: 4002, OUT_FORMAT_ARRAY: 4001, BIND_IN: 3001, STRING: 1, CLOB: 2, BLOB: 3 };
   assert.equal(valueBind('number', 'v', '99999999999999999999999999999999999999', driver).bind.val,
@@ -200,4 +217,79 @@ async function verifyGridUi(): Promise<void> {
   (await waitFor(() => button('Agregar fila'), 'Falta la acción para insertar')).click();
   await waitFor(() => document.querySelectorAll('.ag-center-cols-container .ag-row').length >= 3,
     'No se agregó la fila local a la grilla');
+}
+
+export async function verifyLockedGrid(window: BrowserWindow): Promise<void> {
+  await window.webContents.executeJavaScript(`(${verifyLockedIpc.toString()})()`);
+  await window.webContents.executeJavaScript(`
+    document.querySelector('button[aria-label="Añadir pestaña"]').click()
+  `);
+  await window.webContents.executeJavaScript(`
+    new Promise(resolve => setTimeout(() => {
+      document.querySelector('.monaco-editor textarea').focus();
+      resolve();
+    }, 50))
+  `);
+  await window.webContents.insertText('select * from employees where ID IN (1) for update;');
+  await window.webContents.executeJavaScript(`(${verifyLockedGridUi.toString()})()`);
+  console.log('OK: FOR UPDATE filtrado, identidad de fila, altas, bajas y actualización con los mismos binds');
+}
+
+async function verifyLockedIpc(): Promise<void> {
+  const api = window.sqlStudio!;
+  const profiles = await api.connections.list();
+  const profile = profiles.ok && profiles.value.find(item => item.connected);
+  if (!profile) throw new Error('Falta el perfil FOR UPDATE');
+  const sql = 'SELECT * FROM employees WHERE ID IN (:selectedId) FOR UPDATE NOWAIT';
+  const result = await api.execution.run(profile.id, crypto.randomUUID(),
+    { text: sql, firstLine: 1, mode: 'selection', cursor: 0 },
+    [{ name: 'SELECTEDID', type: 'number', direction: 'in', value: 3 }], false);
+  const grid = result.ok && result.value.statements[0]?.grid;
+  if (!grid || grid.rows.length !== 1 || grid.rows[0].values[0] !== '3') {
+    throw new Error('FOR UPDATE no conservó el filtro con binds');
+  }
+  const changes = [
+    { action: 'delete' as const, row: grid.rows[0].id },
+    { action: 'insert' as const, values: [{ column: 0, value: '4' }, { column: 1, value: 'Fuera del filtro' }] },
+  ];
+  if ((await api.grid.apply(grid.id, changes, false)).ok) throw new Error('Se omitió la confirmación');
+  const applied = await api.grid.apply(grid.id, changes, true);
+  if (!applied.ok || applied.value !== 2 || (await api.grid.apply(grid.id, changes, true)).ok) {
+    throw new Error('Las altas y bajas fallaron o el lote se pudo repetir');
+  }
+  const refreshed = await api.grid.refresh(grid.id);
+  if (!refreshed.ok || refreshed.value.rows.length) throw new Error('Al actualizar se perdió el filtro de FOR UPDATE');
+}
+
+async function verifyLockedGridUi(): Promise<void> {
+  const byText = (selector: string, name: string) => [...document.querySelectorAll<HTMLButtonElement>(selector)]
+    .find(button => button.textContent?.trim() === name);
+  byText('.toolbar button', 'Ejecutar')?.click();
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const add = byText('.grid-tools button', 'Agregar fila');
+    const remove = byText('.grid-tools button', 'Eliminar');
+    if (add && !add.disabled && remove && document.querySelector('.grid-tools')?.textContent?.includes('FOR UPDATE')) {
+      const saved = document.querySelectorAll('.ag-center-cols-container .ag-row').length;
+      if (!saved) continue;
+      add.click();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      if (document.querySelectorAll('.ag-center-cols-container .ag-row').length !== saved + 1) {
+        throw new Error('Agregar fila no añadió una fila local en FOR UPDATE');
+      }
+      const selectAll = document.querySelector<HTMLInputElement>('ag-grid-angular .ag-header input[type="checkbox"]');
+      if (!selectAll) throw new Error('Faltan las casillas de selección en FOR UPDATE');
+      selectAll.click();
+      await new Promise(resolve => setTimeout(resolve, 80));
+      if (remove.disabled) throw new Error('Eliminar no se habilitó al seleccionar las filas');
+      remove.click();
+      await new Promise(resolve => setTimeout(resolve, 80));
+      const preview = [...document.querySelectorAll<HTMLButtonElement>('.grid-tools button')]
+        .find(button => button.textContent?.includes('Previsualizar cambios'));
+      if (preview?.disabled !== false) throw new Error('Eliminar no preparó la baja');
+      byText('.grid-tools button', 'Descartar')?.click();
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  throw new Error('La consulta FOR UPDATE sigue como solo lectura');
 }

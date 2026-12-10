@@ -4,7 +4,7 @@ import type { BrowserWindow } from 'electron';
 import { verifyCatalog } from './catalog-check';
 import { verifyConnections } from './connection-check';
 import { verifyTransfer } from './transfer-check';
-import { verifyGrid } from './grid-check';
+import { verifyGrid, verifyLockedGrid } from './grid-check';
 import { verifyPlsql } from './plsql-check';
 import { verifyExecution } from './execution-check';
 import { verifyEditor } from './editor-check';
@@ -54,6 +54,7 @@ export async function verifyStartup(window: BrowserWindow, version: string, dire
   await verifyExecution(window);
   await verifyGrid(window);
   await verifyTransfer(window, directory);
+  await verifyLockedGrid(window);
   await verifyPlsql(window);
   await verifyTools(window, directory);
   await verifySecurity(window);

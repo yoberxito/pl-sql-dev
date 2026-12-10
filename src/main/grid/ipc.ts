@@ -12,6 +12,7 @@ export function registerGridIpc(
 ): void {
   const handle = createIpcHandler(authorize);
   handle(GRID_CHANNELS.open, 2, (_window, [profile, table]) => editor.open(readId(profile), ref(table)));
+  handle(GRID_CHANNELS.refresh, 1, (_window, [grid]) => editor.refresh(readId(grid)));
   handle(GRID_CHANNELS.apply, 3, (_window, [grid, changes, confirmed]) => editor.apply(readId(grid), batch(changes), readFlag(confirmed)));
   handle(GRID_CHANNELS.readClipboard, 0, async () => clipboardText(await clipboard.readText()));
   handle(GRID_CHANNELS.writeClipboard, 1, (_window, [text]) => clipboard.writeText(clipboardText(text)));

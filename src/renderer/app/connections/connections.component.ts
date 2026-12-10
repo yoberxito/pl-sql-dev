@@ -22,6 +22,7 @@ const newProfile = (): ConnectionSave => ({
 export class ConnectionsComponent implements OnInit, OnDestroy {
   readonly profilesChanged = output<ConnectionProfile[]>();
   readonly tnsAliases = signal<string[]>([]);
+  readonly manualTnsAlias = signal(false);
   readonly tnsHint = signal('');
   readonly profiles = signal<ConnectionProfile[]>([]);
   readonly working = signal(false);
@@ -60,6 +61,7 @@ export class ConnectionsComponent implements OnInit, OnDestroy {
       this.draft = newProfile();
     }
     this.tnsAliases.set([]);
+    this.manualTnsAlias.set(false);
     this.tnsHint.set('');
     this.open('edit', profile);
     if (this.draft.target === 'tns') void this.refreshTnsAliases();
@@ -100,10 +102,17 @@ export class ConnectionsComponent implements OnInit, OnDestroy {
     this.tnsHint.set('');
     await this.perform(api => api.tnsAliases(this.draft.clientDirectory), aliases => {
       this.tnsAliases.set(aliases);
-      this.tnsHint.set(aliases.length
-        ? `${aliases.length} alias disponibles. Escribe para filtrar.`
-        : 'No se encontraron alias. Puedes escribir uno o revisar TNS_ADMIN.');
+      this.tnsHint.set(aliases.length ? '' : 'No se encontraron alias en tnsnames.ora. Revisa TNS_ADMIN.');
+      const current = this.draft.tnsAlias;
+      const match = aliases.find(alias => alias.toUpperCase() === current?.toUpperCase());
+      if (match) this.draft.tnsAlias = match;
+      else if (current) this.manualTnsAlias.set(true);
     });
+  }
+
+  toggleTnsEntry(): void {
+    this.manualTnsAlias.update(manual => !manual);
+    if (!this.manualTnsAlias() && !this.tnsAliases().includes(this.draft.tnsAlias ?? '')) this.draft.tnsAlias = '';
   }
 
   async test(): Promise<void> {

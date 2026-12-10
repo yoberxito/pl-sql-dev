@@ -7,7 +7,8 @@ import type { ConnectionManager } from '../connections/connection-manager';
 import { closeResultSets, oracleErrorCode, type OracleBinds, type OracleExecuteResult, type OracleSession } from '../connections/oracle-driver';
 import { ConnectionError, oracleMessage } from '../errors';
 import { isLob, readLob, lobLimit } from '../grid/values';
-import { simpleSelectTable } from '../grid/table-ref';
+import type { TableEditor } from '../grid/table-editor';
+import { lockedSelectTable, simpleSelectTable } from '../grid/table-ref';
 import { parseSource, type Statement } from './script';
 import type { QueryLibrary } from '../tools/library';
 import { captureOutput } from '../tools/output';
@@ -45,6 +46,7 @@ export class SqlEngine {
     private readonly sessions: Pick<ConnectionManager, 'withSession'> & Partial<Pick<ConnectionManager, 'isProduction'>>,
     private readonly constants: ExecutionConstants,
     private readonly library?: Pick<QueryLibrary, 'record'>,
+    private readonly tableEditor?: Pick<TableEditor, 'openLocked'>,
   ) {}
 
   preview(source: SqlSource, profile?: string): ExecutionPlan {
@@ -75,7 +77,7 @@ export class SqlEngine {
     this.profiles.add(profileId);
     try {
       const result = await this.sessions.withSession<ExecutionResult>(profileId, async session => {
-        const work = () => this.execute(session, parsed, provided, job);
+        const work = () => this.execute(profileId, session, parsed, provided, job);
         if (!options.captureOutput || job.cancelled) return work();
         const captured = await captureOutput(session, this.constants, work);
         return { ...captured.result, output: captured.output };
@@ -134,6 +136,7 @@ export class SqlEngine {
   }
 
   private async execute(
+    profileId: string,
     session: OracleSession,
     script: Statement[],
     values: Map<string, SqlBind>,
@@ -149,6 +152,18 @@ export class SqlEngine {
       const maxRows = Math.max(1, Math.min(budget.rows, rowLimit) + 1);
       try {
         const binds = this.binds(statement, values);
+        const editor = this.tableEditor;
+        const locked = editor && script.length === 1 && lockedSelectTable(statement.text);
+        const grid = editor && locked && await this.call(session, job, () => editor.openLocked(profileId, session, locked, binds, () => job.cancelled));
+        if (grid && !job.cancelled) {
+          results.push({ ...info, grid, columns: grid.columns.map(column => column.name),
+            elapsedMs: elapsed(time), status: 'ok' });
+          continue;
+        }
+        if (job.cancelled) {
+          results.push({ ...info, elapsedMs: elapsed(time), status: 'cancelled' });
+          break;
+        }
         const preview = await this.fetchStatement(session, statement, binds, job, budget, maxRows);
         if (job.cancelled) {
           results.push({ ...info, elapsedMs: elapsed(time), status: 'cancelled' });

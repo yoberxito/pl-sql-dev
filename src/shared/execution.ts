@@ -1,5 +1,5 @@
 import type { DbmsOutput } from './tools';
-import type { TableRef } from './grid';
+import type { TableGrid, TableRef } from './grid';
 import type { ConnectionResult } from './connections';
 
 export const EXECUTION_CHANNELS = {
@@ -41,6 +41,7 @@ export interface StatementResult {
   rowsAffected?: number;
   columns?: string[];
   table?: TableRef;
+  grid?: TableGrid;
   rows?: SqlCell[][];
   truncated?: boolean;
   outBinds?: Record<string, SqlCell | SqlCell[]>;

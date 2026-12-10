@@ -8,13 +8,26 @@ import type { ConnectionSave } from '../shared/connections';
 import { ConnectionManager } from './connections/connection-manager';
 import { ThickOracle, type OracleDriver, type OracleSession } from './connections/oracle-driver';
 import { ProfileStore, systemVault, type CredentialVault } from './connections/profile-store';
-import { listTnsAliases, tnsConfigDirectory } from './connections/tns';
+import { listTnsAliases, parseOracleRegistry, tnsConfigDirectory } from './connections/tns';
 import { readSettings } from './connections/validation';
 
 export async function verifyConnections(window: BrowserWindow): Promise<void> {
   verifySystemVault();
   await verifyManager();
-  await window.webContents.executeJavaScript(`(${verifyConnectionUi.toString()})()`);
+  const directory = mkdtempSync(join(tmpdir(), 'sql-studio-tns-dropdown-'));
+  const original = process.env.TNS_ADMIN;
+  try {
+    writeFileSync(join(directory, 'tnsnames.ora'), [
+      'DEMO_QA=(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=QA)))',
+      'DEMO_REP=(DESCRIPTION=(CONNECT_DATA=(SERVICE_NAME=REP)))',
+    ].join('\n'));
+    process.env.TNS_ADMIN = directory;
+    await window.webContents.executeJavaScript(`(${verifyConnectionUi.toString()})()`);
+  } finally {
+    if (original === undefined) delete process.env.TNS_ADMIN;
+    else process.env.TNS_ADMIN = original;
+    rmSync(directory, { recursive: true, force: true });
+  }
   console.log('OK: perfiles Oracle, aislamiento, credenciales cifradas, validación IPC y asistente de Oracle Client');
 }
 
@@ -92,6 +105,16 @@ async function verifyManager(): Promise<void> {
     assert.equal(tnsConfigDirectory(directory, {}), configDirectory);
     assert.equal(tnsConfigDirectory(directory, { TNS_ADMIN: directory }), directory);
     assert.deepEqual(listTnsAliases(configDirectory), ['DEV', 'DEV.WORLD']);
+    const registry = [
+      String.raw`HKEY_LOCAL_MACHINE\SOFTWARE\ORACLE\KEY_OraDB21Home2`,
+      String.raw`    ORACLE_HOME    REG_SZ    C:\Oracle\client21`,
+      String.raw`HKEY_LOCAL_MACHINE\SOFTWARE\ORACLE\KEY_Custom`,
+      String.raw`    TNS_ADMIN    REG_EXPAND_SZ    %SystemDrive%\Config Oracle`,
+    ].join('\n');
+    assert.deepEqual(parseOracleRegistry(registry, { SystemDrive: 'D:' }), [
+      String.raw`C:\Oracle\client21\network\admin`,
+      String.raw`D:\Config Oracle`,
+    ]);
 
     const clientDirectory = manager.approveClientDirectory(directory);
     const [first] = manager.save({ ...draft, clientDirectory });
@@ -217,9 +240,22 @@ async function verifyConnectionUi(): Promise<void> {
   const target = document.querySelector<HTMLSelectElement>('select[name="target"]')!;
   target.value = 'tns';
   target.dispatchEvent(new Event('change', { bubbles: true }));
-  await waitFor(() => !!document.querySelector('input[name="tnsAlias"]') && !document.querySelector('input[name="host"]')
+  const tnsSelect = () => document.querySelector<HTMLSelectElement>('select[name="tnsAlias"]');
+  await waitFor(() => tnsSelect()?.options.length === 3 && !document.querySelector('input[name="host"]')
     && !document.querySelector('dialog fieldset:disabled'));
+  const select = tnsSelect()!;
+  if (Array.from(select.options).map(option => option.value).join(',') !== ',DEMO_QA,DEMO_REP') {
+    throw new Error('El desplegable omite alias locales');
+  }
+  select.value = 'DEMO_REP';
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+  byText(document, 'Escribir alias')?.click();
+  await waitFor(() => !!document.querySelector('input[name="tnsAlias"]'));
+  const manual = document.querySelector<HTMLInputElement>('input[name="tnsAlias"]');
+  if (manual?.value !== 'DEMO_REP') throw new Error('La selección no se conservó en el campo manual');
   fill('tnsAlias', 'LOCAL.TEST');
+  byText(document, 'Volver a la lista')?.click();
+  await waitFor(() => tnsSelect()?.value === '');
   target.value = 'service';
   target.dispatchEvent(new Event('change', { bubbles: true }));
   await waitFor(() => !!document.querySelector('input[name="host"]'));

@@ -3,6 +3,7 @@
     <strong>{{ table.owner }}.{{ table.name }}</strong>
     @if (profileLabel) { <span class="identity">{{ profileLabel }}</span> }
     <span class="identity">Identidad {{ table.identity }}</span>
+    @if (statement?.grid) { <span class="identity">FOR UPDATE</span> }
     <button type="button" [disabled]="busy() || executionBusy" (click)="refresh()">Actualizar</button>
     <button type="button" [disabled]="busy() || executionBusy" (click)="add()">Agregar fila</button>
     <button type="button" [disabled]="!chosen().length || busy() || executionBusy" (click)="deleteSelection()">Eliminar</button>

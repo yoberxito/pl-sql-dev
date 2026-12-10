@@ -3,11 +3,13 @@ import type { CellChange, RowChange, TableColumn, TableGrid, TableRef, TableRow,
 import type { ConnectionManager } from '../connections/connection-manager';
 import { closeResultSets, describeOracleError, type OracleBinds, type OracleSession } from '../connections/oracle-driver';
 import { ConnectionError } from '../connections/validation';
+import type { LockedSelect } from './table-ref';
 import * as metadata from './metadata';
 import { category, closeLob, isLob, lobLimit, previewLimit, projection, quoteIdentifier, readLob, valueBind, type GridConstants } from './values';
 
 interface TableInfo { objectId: number; lastDdl: string; owner: string; name: string; rowidAllowed: 'Y' | 'N' }
-interface ColumnInfo { name: string; oracleType: string; nullable: 'Y' | 'N'; virtual: 'Y' | 'N' }
+interface ColumnInfo { name: string; oracleType: string; nullable: 'Y' | 'N'; virtual: 'Y' | 'N'; columnId?: number | null }
+interface LockedRows { select: LockedSelect; binds: OracleBinds }
 interface Snapshot {
   profile: string;
   session: OracleSession;
@@ -15,6 +17,8 @@ interface Snapshot {
   grid: TableGrid;
   keyPositions: number[];
   rowids: Map<string, string>;
+  locked?: LockedRows;
+  applied?: boolean;
 }
 const maxRows = 200;
 const maxSnapshots = 8;
@@ -24,75 +28,117 @@ export class TableEditor {
   constructor(private readonly sessions: Pick<ConnectionManager, 'withSession'>, private readonly driver: GridConstants) {}
 
   open(profile: string, ref: TableRef): Promise<TableGrid> {
-    return this.use(profile, async session => {
-      const table = await this.table(session, ref);
-      const binds = { owner: table.owner, name: table.name };
-      const rawColumns = await this.dictionary<ColumnInfo>(session, metadata.tableColumns, binds, 1001);
-      const keys = await this.dictionary<{ name: string }>(session, metadata.primaryKey, binds, 1001);
-      if (!rawColumns.length || rawColumns.length > 1000) throw new ConnectionError('No se pudieron verificar las columnas de la tabla.');
-      const keyNames = new Set(keys.map(key => key.name));
-      const columns: TableColumn[] = rawColumns.map(column => {
-        const type = category(column.oracleType);
-        return { name: column.name, oracleType: column.oracleType, type, writable: type !== 'other' && column.virtual === 'N',
-          key: keyNames.has(column.name), nullable: column.nullable === 'Y' };
-      });
-      const keyPositions = keys.map(key => columns.findIndex(column => column.name === key.name));
-      if (keys.length && keyPositions.some(index => index < 0 || ['other', 'clob', 'blob'].includes(columns[index].type))) {
-        throw new ConnectionError('No se puede verificar la clave primaria de esta tabla.');
+    return this.use(profile, async session => (await this.load(profile, session, ref))!);
+  }
+
+  openLocked(profile: string, session: OracleSession, select: LockedSelect, binds: OracleBinds, cancelled: () => boolean): Promise<TableGrid | undefined> {
+    return this.load(profile, session, select.table, { select, binds }, cancelled);
+  }
+
+  refresh(id: string): Promise<TableGrid> {
+    const snapshot = this.snapshots.get(id);
+    if (!snapshot?.locked) throw new ConnectionError('Vuelve a ejecutar la consulta para recuperar sus filas.');
+    return this.use(snapshot.profile, async session => {
+      if (session !== snapshot.session || this.snapshots.get(id) !== snapshot) {
+        throw new ConnectionError('La sesión o la tabla cambiaron. Vuelve a ejecutar la consulta.');
       }
-      const identity = keys.length ? 'PK' : 'ROWID';
-      if (identity === 'ROWID' && table.rowidAllowed !== 'Y') throw new ConnectionError('La tabla no tiene una clave primaria ni ROWID físico verificable.');
-      const grid: TableGrid = { id: randomUUID(), owner: table.owner, name: table.name, columns, rows: [], identity, truncated: false };
-      const query = `SELECT ${this.projections(columns)}${identity === 'ROWID' ? ', ROWIDTOCHAR(ROWID)' : ''} FROM ${qualified(table)} WHERE ROWNUM <= :cap`;
-      const batchSize = 25;
-      const result = await session.execute<unknown[]>(query, { cap: maxRows + 1 },
-        { ...this.options(maxRows + 1), resultSet: true, prefetchRows: 0, fetchArraySize: batchSize });
-      const rowids = new Map<string, string>();
-      let budget = 600_000;
-      try {
-        let batch = result.resultSet ? await result.resultSet.getRows(batchSize) : result.rows ?? [];
-        while (batch.length) {
-          try {
-            for (const values of batch) {
-              if (grid.rows.length >= maxRows) { grid.truncated = true; break; }
-              const row = await materialize(values, columns);
-              if (keyPositions.some(index => row.values[index] === null || row.unavailable.includes(index))) {
-                throw new ConnectionError('La consulta devolvió una clave de fila que no se puede comprobar.');
-              }
-              budget -= row.values.reduce((total, value) => total + Buffer.byteLength(value ?? '') + 4, 0);
-              if (budget < 0) { grid.truncated = true; break; }
-              if (identity === 'ROWID') {
-                const rowid = values[columns.length];
-                if (typeof rowid !== 'string' || !rowid) throw new ConnectionError('Oracle no devolvió un ROWID físico válido.');
-                rowids.set(row.id, rowid);
-              }
-              grid.rows.push(row);
-            }
-          } finally {
-            await releaseLobs(batch);
-          }
-          if (!result.resultSet || grid.truncated || batch.length < batchSize) break;
-          batch = await result.resultSet.getRows(batchSize);
-        }
-      } finally {
-        await closeResultSets(result);
-      }
-      if (this.snapshots.size >= maxSnapshots) {
-        const oldest = this.snapshots.keys().next().value;
-        if (oldest) this.snapshots.delete(oldest);
-      }
-      this.snapshots.set(grid.id, { profile, session, table, grid, keyPositions, rowids });
-      return grid;
+      const refreshed = await this.load(snapshot.profile, session, snapshot.table, snapshot.locked);
+      if (!refreshed) throw new ConnectionError('La tabla dejó de admitir edición. Vuelve a ejecutar la consulta.');
+      this.snapshots.delete(id);
+      return refreshed;
     });
+  }
+
+  private async load(profile: string, session: OracleSession, ref: TableRef, locked?: LockedRows, cancelled = () => false): Promise<TableGrid | undefined> {
+    let table: TableInfo;
+    try {
+      table = await this.table(session, ref);
+    } catch (error) {
+      if (locked && error instanceof ConnectionError) return undefined;
+      throw error;
+    }
+    const binds = { owner: table.owner, name: table.name };
+    const dictionaryColumns = await this.dictionary<ColumnInfo>(session, metadata.tableColumns, binds, 1001);
+    const rawColumns = locked ? dictionaryColumns.filter(column => column.columnId !== null) : dictionaryColumns;
+    const keys = await this.dictionary<{ name: string }>(session, metadata.primaryKey, binds, 1001);
+    if (!rawColumns.length || rawColumns.length > 1000) {
+      if (locked) return undefined;
+      throw new ConnectionError('No se pudieron verificar las columnas de la tabla.');
+    }
+    const keyNames = new Set(keys.map(key => key.name));
+    const columns: TableColumn[] = rawColumns.map(column => {
+      const type = category(column.oracleType);
+      return { name: column.name, oracleType: column.oracleType, type, writable: type !== 'other' && column.virtual === 'N',
+        key: keyNames.has(column.name), nullable: column.nullable === 'Y' };
+    });
+    const keyPositions = keys.map(key => columns.findIndex(column => column.name === key.name));
+    if (keys.length && keyPositions.some(index => index < 0 || ['other', 'clob', 'blob'].includes(columns[index].type))) {
+      if (locked) return undefined;
+      throw new ConnectionError('No se puede verificar la clave primaria de esta tabla.');
+    }
+    const identity = keys.length ? 'PK' : 'ROWID';
+    if (identity === 'ROWID' && table.rowidAllowed !== 'Y') {
+      if (locked) return undefined;
+      throw new ConnectionError('La tabla no tiene una clave primaria ni ROWID físico verificable.');
+    }
+    if (cancelled()) return undefined;
+    const grid: TableGrid = { id: randomUUID(), owner: table.owner, name: table.name, columns, rows: [], identity, truncated: false };
+    // Keep the user's filter and lock mode on the same OCI session.
+    let capBind = 'cap';
+    while (Object.hasOwn(locked?.binds ?? {}, capBind.toUpperCase())) capBind += '_';
+    const predicate = locked?.select.predicate;
+    const query = `SELECT ${this.projections(columns)}${identity === 'ROWID' ? ', ROWIDTOCHAR(ROWID)' : ''} FROM ${qualified(table)} WHERE ROWNUM <= :${capBind}`
+      + (predicate ? ` AND (\n${predicate}\n)` : '') + (locked ? ` ${locked.select.lock}` : '');
+    const batchSize = 25;
+    const result = await session.execute<unknown[]>(query, { ...locked?.binds, [capBind]: maxRows + 1 },
+      { ...this.options(maxRows + 1), resultSet: true, prefetchRows: 0, fetchArraySize: batchSize });
+    const rowids = new Map<string, string>();
+    let budget = 600_000;
+    try {
+      let batch = result.resultSet ? await result.resultSet.getRows(batchSize) : result.rows ?? [];
+      while (batch.length) {
+        try {
+          for (const values of batch) {
+            if (cancelled()) break;
+            if (grid.rows.length >= maxRows) { grid.truncated = true; break; }
+            const row = await materialize(values, columns);
+            if (keyPositions.some(index => row.values[index] === null || row.unavailable.includes(index))) {
+              throw new ConnectionError('La consulta devolvió una clave de fila que no se puede comprobar.');
+            }
+            budget -= row.values.reduce((total, value) => total + Buffer.byteLength(value ?? '') + 4, 0);
+            if (budget < 0) { grid.truncated = true; break; }
+            if (identity === 'ROWID') {
+              const rowid = values[columns.length];
+              if (typeof rowid !== 'string' || !rowid) throw new ConnectionError('Oracle no devolvió un ROWID físico válido.');
+              rowids.set(row.id, rowid);
+            }
+            grid.rows.push(row);
+          }
+        } finally {
+          await releaseLobs(batch);
+        }
+        if (!result.resultSet || grid.truncated || cancelled() || batch.length < batchSize) break;
+        batch = await result.resultSet.getRows(batchSize);
+      }
+    } finally {
+      await closeResultSets(result);
+    }
+    if (cancelled()) return undefined;
+    if (this.snapshots.size >= maxSnapshots) {
+      const oldest = this.snapshots.keys().next().value;
+      if (oldest) this.snapshots.delete(oldest);
+    }
+    this.snapshots.set(grid.id, { profile, session, table, grid, keyPositions, rowids, locked });
+    return grid;
   }
 
   apply(id: string, changes: RowChange[], confirmed: boolean): Promise<number> {
     if (!confirmed) throw new ConnectionError('Confirma los cambios de la vista previa.');
     const snapshot = this.snapshots.get(id);
-    if (!snapshot) throw new ConnectionError('La edición venció. Vuelve a abrir la tabla.');
+    if (!snapshot || snapshot.applied) throw new ConnectionError('La edición venció. Actualiza la grilla.');
     return this.use(snapshot.profile, async session => {
-      if (session !== snapshot.session || this.snapshots.get(id) !== snapshot) {
-        throw new ConnectionError('La sesión o la tabla cambiaron. Vuelve a abrir la tabla.');
+      if (session !== snapshot.session || this.snapshots.get(id) !== snapshot || snapshot.applied) {
+        throw new ConnectionError('La sesión o la tabla cambiaron. Actualiza la grilla.');
       }
       const actual = await this.table(session, snapshot.table);
       if (actual.objectId !== snapshot.table.objectId || actual.lastDdl !== snapshot.table.lastDdl) throw new ConnectionError('La tabla se recreó. Vuelve a abrirla.');
@@ -127,7 +173,8 @@ export class TableEditor {
         }
         throw error;
       }
-      this.snapshots.delete(id);
+      if (snapshot.locked) snapshot.applied = true;
+      else this.snapshots.delete(id);
       return operations.length;
     });
   }

@@ -181,10 +181,11 @@ app.whenReady().then(async () => {
   const library = new QueryLibrary(join(profilesDirectory, 'queries.sqlite'));
   const catalog = new OracleCatalog(manager, driver.OUT_FORMAT_OBJECT);
   app.on('will-quit', () => library.close());
-  const execution = new SqlEngine(manager, driver, library);
+  const tableEditor = new TableEditor(manager, driver);
+  const execution = new SqlEngine(manager, driver, library, tableEditor);
   registerToolsIpc(new OracleTools(manager, catalog, driver.OUT_FORMAT_OBJECT), library, authorize);
   registerExecutionIpc(execution, authorize);
-  registerGridIpc(new TableEditor(manager, driver), authorize);
+  registerGridIpc(tableEditor, authorize);
   registerPlsqlIpc(new PlsqlService(manager, driver), authorize);
   const importFiles = new ImportFiles();
   registerTransferIpc(importFiles, new TableImporter(manager, importFiles, driver), driver, authorize,

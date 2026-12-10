@@ -24,6 +24,7 @@ const desktop: DesktopApi = {
   getAppInfo: () => ipcRenderer.invoke(GET_APP_INFO),
   grid: {
     open: (profile, table) => ipcRenderer.invoke(GRID_CHANNELS.open, profile, table),
+    refresh: id => ipcRenderer.invoke(GRID_CHANNELS.refresh, id),
     apply: (id, changes, confirmed) => ipcRenderer.invoke(GRID_CHANNELS.apply, id, changes, confirmed),
     readClipboard: () => ipcRenderer.invoke(GRID_CHANNELS.readClipboard),
     writeClipboard: text => ipcRenderer.invoke(GRID_CHANNELS.writeClipboard, text),

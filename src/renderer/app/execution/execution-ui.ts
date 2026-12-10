@@ -141,7 +141,8 @@ export class ExecutionUi {
     const parts = [statement.status === 'ok' ? 'Correcta' : statement.status === 'cancelled' ? 'Cancelada' : 'Error'];
     parts.push(`${statement.elapsedMs} ms`);
     if (statement.rowsAffected !== undefined) parts.push(`${statement.rowsAffected} filas afectadas`);
-    if (statement.rows) parts.push(`${statement.rows.length} filas mostradas`);
+    const rows = statement.grid?.rows ?? statement.rows;
+    if (rows) parts.push(`${rows.length} filas mostradas`);
     return parts.join(' · ');
   }
 

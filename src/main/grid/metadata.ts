@@ -8,7 +8,7 @@ export const heapTable = `
     AND NOT EXISTS (SELECT 1 FROM sys.all_external_tables e WHERE e.owner=t.owner AND e.table_name=t.table_name)`;
 
 export const tableColumns = `
-  SELECT column_name AS "name", data_type AS "oracleType", nullable AS "nullable", virtual_column AS "virtual",
+  SELECT column_id AS "columnId", column_name AS "name", data_type AS "oracleType", nullable AS "nullable", virtual_column AS "virtual",
          data_precision AS "precision", data_scale AS "scale",
          data_length AS "byteLength", char_length AS "charLength", char_used AS "charUsed"
   FROM sys.all_tab_cols

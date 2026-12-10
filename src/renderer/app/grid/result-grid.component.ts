@@ -93,7 +93,8 @@ export class ResultGridComponent implements OnChanges {
       if (!this.grid() && !this.busy() && (changes['table'] || changes['profileId'] || changes['executionBusy'])) void this.open(this.table);
     } else if (changes['statement'] && this.statement) {
       this.statementHeaders.set(this.statement.columns ?? []);
-      this.resetRows((this.statement.rows ?? []).map((values, index) =>
+      this.grid.set(this.statement.grid);
+      this.resetRows(this.statement.grid?.rows ?? (this.statement.rows ?? []).map((values, index) =>
         ({ id: `query-${index}`, values, unavailable: [], deletable: false })));
     }
   }
@@ -124,13 +125,13 @@ export class ResultGridComponent implements OnChanges {
       ? null : String(event.newValue ?? '') }]);
   }
 
-  async open(ref = this.statement?.table ?? this.table): Promise<void> {
+  async open(ref = this.statement?.table ?? this.table, snapshotId?: string): Promise<void> {
     const api = window.sqlStudio?.grid;
     if (!api || !this.profileId || !ref || this.busy() || this.executionBusy) return;
     this.busy.set(true);
     this.status.set('');
     try {
-      const result = await api.open(this.profileId, ref);
+      const result = snapshotId ? await api.refresh(snapshotId) : await api.open(this.profileId, ref);
       if (!result.ok) { this.status.set(result.message); return; }
       this.grid.set(result.value);
       this.resetRows(result.value.rows);
@@ -145,7 +146,7 @@ export class ResultGridComponent implements OnChanges {
     const grid = this.grid();
     if (!grid) return;
     if (this.draft().size && !window.confirm('¿Descartar los cambios sin aplicar y recargar la tabla?')) return;
-    void this.open({ owner: grid.owner, name: grid.name });
+    void this.open({ owner: grid.owner, name: grid.name }, this.statement?.grid ? grid.id : undefined);
   }
 
   add(): void {
@@ -211,7 +212,7 @@ export class ResultGridComponent implements OnChanges {
       this.busy.set(false);
     }
     if (applied) {
-      await this.open({ owner: grid.owner, name: grid.name });
+      await this.open({ owner: grid.owner, name: grid.name }, this.statement?.grid ? grid.id : undefined);
       const refreshError = this.status();
       this.status.set(`${applied === 1 ? '1 cambio aplicado' : `${applied} cambios aplicados`}. Usa COMMIT o ROLLBACK en la sesión de esta tabla.${refreshError ? ' ' + refreshError : ''}`);
     }

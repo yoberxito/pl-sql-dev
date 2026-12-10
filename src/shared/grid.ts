@@ -2,6 +2,7 @@ import type { ConnectionResult } from './connections';
 
 export const GRID_CHANNELS = {
   open: 'grid:open',
+  refresh: 'grid:refresh',
   apply: 'grid:apply',
   readClipboard: 'grid:read-clipboard',
   writeClipboard: 'grid:write-clipboard',
@@ -40,6 +41,7 @@ export type RowChange =
   | { action: 'delete'; row: string };
 export interface GridApi {
   open(profile: string, table: TableRef): Promise<ConnectionResult<TableGrid>>;
+  refresh(grid: string): Promise<ConnectionResult<TableGrid>>;
   apply(grid: string, changes: RowChange[], confirmed: boolean): Promise<ConnectionResult<number>>;
   readClipboard(): Promise<ConnectionResult<string>>;
   writeClipboard(text: string): Promise<ConnectionResult<void>>;

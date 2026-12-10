@@ -87,16 +87,23 @@
             @if (draft.target === 'sid') {
               <label>SID <input name="sid" [(ngModel)]="draft.sid" required maxlength="128" /></label>
             } @else if (draft.target === 'tns') {
-              <label>Alias TNS
-                <input name="tnsAlias" [(ngModel)]="draft.tnsAlias" list="local-tns-aliases" maxlength="253" required autocomplete="off" />
-                <datalist id="local-tns-aliases">
-                  @for (alias of tnsAliases(); track alias) { <option [value]="alias"></option> }
-                </datalist>
-              </label>
+              @if (manualTnsAlias()) {
+                <label>Alias TNS
+                  <input name="tnsAlias" [(ngModel)]="draft.tnsAlias" maxlength="253" required autocomplete="off" />
+                </label>
+              } @else {
+                <label>Base de datos (alias TNS)
+                  <select name="tnsAlias" [ngModel]="draft.tnsAlias || ''" (ngModelChange)="draft.tnsAlias = $event" required>
+                    <option value="" disabled>Selecciona un alias</option>
+                    @for (alias of tnsAliases(); track alias) { <option [value]="alias">{{ alias }}</option> }
+                  </select>
+                </label>
+              }
               <div class="directory-row full">
                 <button type="button" (click)="refreshTnsAliases()">Actualizar alias locales</button>
-                <span role="status">{{ tnsHint() }}</span>
+                <button type="button" (click)="toggleTnsEntry()">{{ manualTnsAlias() ? 'Volver a la lista' : 'Escribir alias' }}</button>
               </div>
+              @if (tnsHint()) { <p class="full feedback" role="status">{{ tnsHint() }}</p> }
             } @else {
               <label>Service Name
                 <input name="serviceName" [(ngModel)]="draft.serviceName" required maxlength="253" />
