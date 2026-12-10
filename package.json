@@ -67,17 +67,15 @@
     },
     "files": [
       "dist/electron/**",
-      "dist/renderer/browser/**"
+      "dist/renderer/browser/**",
+      "!**/oracledb-*-darwin-*.node",
+      "!**/oracledb-*-linux-*.node"
     ],
     "asarUnpack": [
       "node_modules/oracledb/build/Release/*.node"
     ],
     "publish": null,
     "win": {
-      "files": [
-        "!**/oracledb-*-darwin-*.node",
-        "!**/oracledb-*-linux-*.node"
-      ],
       "icon": "build/icon.ico",
       "target": [
         {

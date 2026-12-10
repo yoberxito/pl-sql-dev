@@ -1,4 +1,5 @@
 import type { ConnectionSettings } from '../../shared/connections';
+import { listTnsAliases, tnsConfigDirectory } from './tns';
 import { ConnectionError, describeOracleError } from '../errors';
 export { describeOracleError, oracleErrorCode } from '../errors';
 
@@ -69,14 +70,19 @@ export interface OracleSession {
 
 export interface OracleDriver {
   readonly thin: boolean;
-  initOracleClient(options: { libDir?: string }): void;
+  initOracleClient(options: { libDir?: string; configDir?: string }): void;
   getConnection(options: { user: string; password: string; connectString: string }): Promise<OracleSession>;
 }
 
 export class ThickOracle {
   private initializedDirectory?: string;
+  private configDirectory?: string;
 
   constructor(private readonly driver: OracleDriver) {}
+
+  tnsAliases(clientDirectory: string): string[] {
+    return listTnsAliases(this.initializedDirectory === undefined ? tnsConfigDirectory(clientDirectory) : this.configDirectory);
+  }
 
   async open(profile: ConnectionSettings, password: string): Promise<OracleSession> {
     if (this.initializedDirectory !== undefined && profile.clientDirectory !== this.initializedDirectory) {
@@ -85,15 +91,20 @@ export class ThickOracle {
 
     try {
       if (this.initializedDirectory === undefined) {
-        this.driver.initOracleClient(profile.clientDirectory ? { libDir: profile.clientDirectory } : {});
+        const configDir = tnsConfigDirectory(profile.clientDirectory);
+        this.driver.initOracleClient({
+          ...(profile.clientDirectory ? { libDir: profile.clientDirectory } : {}),
+          ...(configDir ? { configDir } : {}),
+        });
         if (this.driver.thin) throw new ConnectionError('No se pudo activar el modo Thick.');
         this.initializedDirectory = profile.clientDirectory;
+        this.configDirectory = configDir;
       }
 
       return await this.driver.getConnection({
         user: profile.username,
         password,
-        connectString: buildDescriptor(profile),
+        connectString: profile.target === 'tns' && profile.tnsAlias ? profile.tnsAlias : buildDescriptor(profile),
       });
     } catch (error) {
       if (error instanceof ConnectionError) throw error;

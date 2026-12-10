@@ -7,6 +7,7 @@ export const CONNECTION_CHANNELS = {
   connect: 'connections:connect',
   disconnect: 'connections:disconnect',
   chooseClientDirectory: 'connections:choose-client-directory',
+  tnsAliases: 'connections:tns-aliases',
   checkClient: 'connections:check-client',
 } as const;
 
@@ -15,7 +16,8 @@ export interface ConnectionSettings {
   name: string;
   host: string;
   port: number;
-  target: 'sid' | 'service';
+  target: 'sid' | 'service' | 'tns';
+  tnsAlias?: string;
   sid: string;
   serviceName: string;
   username: string;
@@ -50,6 +52,7 @@ export interface ConnectionsApi {
   test(draft: ConnectionDraft): Promise<ConnectionResult<void>>;
   connect(id: string, password?: string): Promise<ConnectionResult<ConnectionProfile[]>>;
   disconnect(id: string): Promise<ConnectionResult<ConnectionProfile[]>>;
+  tnsAliases(clientDirectory: string): Promise<ConnectionResult<string[]>>;
   checkClient(directory: string): Promise<ConnectionResult<OracleClientCheck>>;
   chooseClientDirectory(): Promise<ConnectionResult<string | null>>;
 }

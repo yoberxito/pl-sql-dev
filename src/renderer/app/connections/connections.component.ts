@@ -9,7 +9,7 @@ import type {
 
 const newProfile = (): ConnectionSave => ({
   production: false, name: '', host: '', port: 1521, target: 'service', sid: '', serviceName: '',
-  username: '', password: '', clientDirectory: '', rememberPassword: false,
+  username: '', tnsAlias: '', password: '', clientDirectory: '', rememberPassword: false,
 });
 
 @Component({
@@ -21,6 +21,8 @@ const newProfile = (): ConnectionSave => ({
 })
 export class ConnectionsComponent implements OnInit, OnDestroy {
   readonly profilesChanged = output<ConnectionProfile[]>();
+  readonly tnsAliases = signal<string[]>([]);
+  readonly tnsHint = signal('');
   readonly profiles = signal<ConnectionProfile[]>([]);
   readonly working = signal(false);
   readonly message = signal('');
@@ -57,7 +59,10 @@ export class ConnectionsComponent implements OnInit, OnDestroy {
     } else {
       this.draft = newProfile();
     }
+    this.tnsAliases.set([]);
+    this.tnsHint.set('');
     this.open('edit', profile);
+    if (this.draft.target === 'tns') void this.refreshTnsAliases();
   }
 
   open(mode: 'edit' | 'connect' | 'delete', profile?: ConnectionProfile): void {
@@ -78,6 +83,27 @@ export class ConnectionsComponent implements OnInit, OnDestroy {
   onCancel(event: Event): void {
     event.preventDefault();
     if (!this.working()) this.close();
+  }
+
+  changeTarget(target: ConnectionSave['target']): void {
+    this.draft.target = target;
+    if (target === 'tns') void this.refreshTnsAliases();
+  }
+
+  applyClientDirectory(directory: string): void {
+    this.draft.clientDirectory = directory;
+    if (this.draft.target === 'tns') void this.refreshTnsAliases();
+  }
+
+  async refreshTnsAliases(): Promise<void> {
+    this.tnsAliases.set([]);
+    this.tnsHint.set('');
+    await this.perform(api => api.tnsAliases(this.draft.clientDirectory), aliases => {
+      this.tnsAliases.set(aliases);
+      this.tnsHint.set(aliases.length
+        ? `${aliases.length} alias disponibles. Escribe para filtrar.`
+        : 'No se encontraron alias. Puedes escribir uno o revisar TNS_ADMIN.');
+    });
   }
 
   async test(): Promise<void> {

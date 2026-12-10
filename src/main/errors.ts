@@ -44,6 +44,7 @@ export function oracleMessage(error: unknown): string {
     'ORA-01017': 'Oracle rechazó el usuario o la contraseña.',
     'ORA-12170': 'La conexión con Oracle superó el tiempo de espera.',
     'ORA-12505': 'El listener de Oracle no reconoce el SID.',
+    'ORA-12154': 'Oracle no pudo resolver el alias TNS. Revisa tnsnames.ora y TNS_ADMIN.',
     'ORA-12514': 'El listener de Oracle no reconoce el Service Name.',
     'ORA-12541': 'No se encontró un listener Oracle en el host y puerto indicados.',
     'ORA-28000': 'La cuenta Oracle está bloqueada.',

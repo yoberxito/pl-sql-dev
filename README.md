@@ -49,7 +49,9 @@ La ventana usa aislamiento de contexto, sandbox y una política de seguridad de 
 
 ## Conexiones Oracle
 
-En **Explorador → Conexiones**, usa **+** para crear un perfil. Introduce el nombre, host, puerto, usuario y el destino **SID** o **Service Name**. Usa **Probar conexión** para autenticar y cerrar una sesión temporal antes de guardar. El menú de cada perfil permite conectar, desconectar, editar o eliminar. Desconecta el perfil antes de editarlo. Al eliminar un perfil activo, SQL Studio cierra su sesión.
+En **Explorador → Conexiones**, usa **+** para crear un perfil. Introduce el nombre, host, puerto, usuario y el destino **SID**, **Service Name** o **Alias TNS**. Usa **Probar conexión** para autenticar y cerrar una sesión temporal antes de guardar. El menú de cada perfil permite conectar, desconectar, editar o eliminar. Desconecta el perfil antes de editarlo. Al eliminar un perfil activo, SQL Studio cierra su sesión.
+
+Para usar un `tnsnames.ora` local, elige **Alias TNS** como tipo de destino. SQL Studio lista los alias de `TNS_ADMIN`, o busca `network/admin/tnsnames.ora` en la carpeta de Instant Client seleccionada y en `ORACLE_HOME`. Escribe o selecciona un alias y pulsa **Probar conexión**. Oracle Client resuelve el alias con su configuración habitual, incluidos los alias de archivos referenciados mediante `IFILE`, que puedes escribir manualmente. Si el archivo está en otra carpeta, configura `TNS_ADMIN` con su ruta absoluta y vuelve a abrir SQL Studio.
 
 Las sesiones de los perfiles son independientes. Si eliges **Recordar contraseña**, Electron cifra la credencial con el almacén del sistema mediante `safeStorage` (DPAPI en Windows, Keychain en macOS o un almacén de escritorio compatible en Linux). La contraseña se escribe en el archivo de perfiles únicamente como un valor cifrado. Si el almacén seguro no está disponible, deja desmarcada la opción e introduce la contraseña al conectar. Desmarcarla al editar elimina la credencial guardada. Cambiar el usuario o el destino requiere volver a introducir la contraseña para guardarla.
 

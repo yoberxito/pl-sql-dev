@@ -80,6 +80,7 @@ const desktop: DesktopApi = {
     test: draft => ipcRenderer.invoke(CONNECTION_CHANNELS.test, draft),
     connect: (id, password) => ipcRenderer.invoke(CONNECTION_CHANNELS.connect, id, password),
     disconnect: id => ipcRenderer.invoke(CONNECTION_CHANNELS.disconnect, id),
+    tnsAliases: directory => ipcRenderer.invoke(CONNECTION_CHANNELS.tnsAliases, directory),
     checkClient: directory => ipcRenderer.invoke(CONNECTION_CHANNELS.checkClient, directory),
     chooseClientDirectory: () => ipcRenderer.invoke(CONNECTION_CHANNELS.chooseClientDirectory),
   },

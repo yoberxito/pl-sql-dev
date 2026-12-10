@@ -34,6 +34,10 @@ export class ConnectionManager {
       || this.store.read().some(profile => profile.clientDirectory === directory);
   }
 
+  tnsAliases(clientDirectory: string): string[] {
+    return this.oracle.tnsAliases(clientDirectory);
+  }
+
   list(): ConnectionProfile[] {
     return this.store.read().map(({ encryptedPassword, ...profile }) => ({
       ...profile, hasPassword: !!encryptedPassword, connected: this.sessions.has(profile.id), lost: this.lost.has(profile.id),
@@ -241,6 +245,10 @@ export class ConnectionManager {
 }
 
 function sameAccount(left: ConnectionSettings, right: ConnectionSettings): boolean {
+  if (left.target === 'tns' || right.target === 'tns') {
+    return left.target === right.target && left.username === right.username
+      && left.tnsAlias?.toUpperCase() === right.tnsAlias?.toUpperCase() && left.clientDirectory === right.clientDirectory;
+  }
   return left.host.toLowerCase() === right.host.toLowerCase() && left.port === right.port
     && left.username === right.username && left.target === right.target
     && (left.target === 'sid' ? left.sid === right.sid : left.serviceName === right.serviceName);

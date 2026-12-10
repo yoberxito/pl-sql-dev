@@ -17,8 +17,8 @@
           <div class="profile-label">
             <strong [title]="profile.name">{{ profile.name }}</strong>
             @if (profile.production) { <span class="production-label">PRODUCCIÓN</span> }
-            <span [title]="profile.username + '@' + profile.host">
-              {{ profile.connected ? 'Conectada' : profile.lost ? 'Sesión perdida' : profile.username + '@' + profile.host }}
+            <span [title]="profile.username + '@' + (profile.target === 'tns' ? profile.tnsAlias : profile.host)">
+              {{ profile.connected ? 'Conectada' : profile.lost ? 'Sesión perdida' : profile.username + '@' + (profile.target === 'tns' ? profile.tnsAlias : profile.host) }}
             </span>
           </div>
           <button class="icon-button" type="button" [matMenuTriggerFor]="actions"
@@ -67,22 +67,36 @@
             <label class="full">Nombre
               <input name="name" [(ngModel)]="draft.name" maxlength="120" required placeholder="Ej. Desarrollo" />
             </label>
-            <div class="host-row full">
-              <label>Host
-                <input name="host" [(ngModel)]="draft.host" maxlength="253" required />
-              </label>
-              <label>Puerto
-                <input name="port" type="number" [(ngModel)]="draft.port" min="1" max="65535" required />
-              </label>
-            </div>
+            @if (draft.target !== 'tns') {
+              <div class="host-row full">
+                <label>Host
+                  <input name="host" [(ngModel)]="draft.host" maxlength="253" required />
+                </label>
+                <label>Puerto
+                  <input name="port" type="number" [(ngModel)]="draft.port" min="1" max="65535" required />
+                </label>
+              </div>
+            }
             <label>Tipo de destino
-              <select name="target" [(ngModel)]="draft.target">
+              <select name="target" [ngModel]="draft.target" (ngModelChange)="changeTarget($event)">
                 <option value="service">Service Name</option>
                 <option value="sid">SID</option>
+                <option value="tns">Alias TNS</option>
               </select>
             </label>
             @if (draft.target === 'sid') {
               <label>SID <input name="sid" [(ngModel)]="draft.sid" required maxlength="128" /></label>
+            } @else if (draft.target === 'tns') {
+              <label>Alias TNS
+                <input name="tnsAlias" [(ngModel)]="draft.tnsAlias" list="local-tns-aliases" maxlength="253" required autocomplete="off" />
+                <datalist id="local-tns-aliases">
+                  @for (alias of tnsAliases(); track alias) { <option [value]="alias"></option> }
+                </datalist>
+              </label>
+              <div class="directory-row full">
+                <button type="button" (click)="refreshTnsAliases()">Actualizar alias locales</button>
+                <span role="status">{{ tnsHint() }}</span>
+              </div>
             } @else {
               <label>Service Name
                 <input name="serviceName" [(ngModel)]="draft.serviceName" required maxlength="253" />
@@ -114,7 +128,9 @@
         }
         @case ('connect') {
           <p class="destination"><strong>{{ selected()?.name }}</strong><br />
-            {{ selected()?.username }}&#64;{{ selected()?.host }}:{{ selected()?.port }}
+            {{ selected()?.username }}&#64;
+            @if (selected()?.target === 'tns') { {{ selected()?.tnsAlias }} }
+            @else { {{ selected()?.host }}:{{ selected()?.port }} }
           </p>
           <label>Contraseña
             <input name="loginPassword" type="password" [(ngModel)]="loginPassword" maxlength="1024"
@@ -147,4 +163,4 @@
   </form>
 </dialog>
 
-<sql-studio-client-setup #clientSetup (apply)="draft.clientDirectory = $event" />
+<sql-studio-client-setup #clientSetup (apply)="applyClientDirectory($event)" />

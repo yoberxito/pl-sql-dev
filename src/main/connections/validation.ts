@@ -2,6 +2,7 @@ import { isIP } from 'node:net';
 import { isAbsolute, normalize } from 'node:path';
 import type { ConnectionDraft, ConnectionSave, ConnectionSettings } from '../../shared/connections';
 
+import { tnsAliasPattern } from './tns';
 import { ConnectionError } from '../errors';
 export { ConnectionError } from '../errors';
 
@@ -39,21 +40,25 @@ export function readPassword(value: unknown): string | undefined {
 
 export function readSettings(value: unknown): ConnectionSettings {
   const input = record(value);
-  const host = text(input.host, 'Host', 253).replace(/^\[([^\]]+)\]$/, '$1');
-  if (!isIP(host) && !host.replace(/\.$/, '').split('.').every(label => hostname.test(label))) {
+  const target = input.target;
+  if (target !== 'sid' && target !== 'service' && target !== 'tns') {
+    throw new ConnectionError('Selecciona SID, Service Name o Alias TNS.');
+  }
+  const host = target === 'tns' ? '' : text(input.host, 'Host', 253).replace(/^\[([^\]]+)\]$/, '$1');
+  if (host && !isIP(host) && !host.replace(/\.$/, '').split('.').every(label => hostname.test(label))) {
     throw new ConnectionError('Introduce un nombre de host o una dirección IP válida.');
   }
-  const port = input.port;
+  const port = target === 'tns' ? 1521 : input.port;
   if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw new ConnectionError('El puerto debe estar entre 1 y 65535.');
   }
-  const target = input.target;
-  if (target !== 'sid' && target !== 'service') throw new ConnectionError('Selecciona SID o Service Name.');
-  const sid = text(input.sid, 'SID', 128, target === 'sid');
-  const serviceName = text(input.serviceName, 'Service Name', 253, target === 'service');
+  const sid = target === 'tns' ? '' : text(input.sid, 'SID', 128, target === 'sid');
+  const serviceName = target === 'tns' ? '' : text(input.serviceName, 'Service Name', 253, target === 'service');
   if ((sid && !identifier.test(sid)) || (serviceName && !identifier.test(serviceName))) {
     throw new ConnectionError('SID y Service Name solo admiten letras, números, puntos, guiones, _, # y $.');
   }
+  const tnsAlias = target === 'tns' ? text(input.tnsAlias, 'Alias TNS', 253) : undefined;
+  if (tnsAlias && !tnsAliasPattern.test(tnsAlias)) throw new ConnectionError('Introduce un alias TNS válido.');
   const clientDirectory = text(input.clientDirectory, 'Oracle Instant Client', 4096, false);
   if (clientDirectory && !isAbsolute(clientDirectory)) {
     throw new ConnectionError('La carpeta de Oracle Instant Client debe tener una ruta absoluta.');
@@ -63,7 +68,7 @@ export function readSettings(value: unknown): ConnectionSettings {
   }
   return {
     production: input.production === true,
-    name: text(input.name, 'Nombre', 120), host, port, target, sid, serviceName,
+    name: text(input.name, 'Nombre', 120), host, port, target, sid, serviceName, tnsAlias,
     username: text(input.username, 'Usuario', 255),
     clientDirectory: clientDirectory ? normalize(clientDirectory) : '',
   };

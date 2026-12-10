@@ -21,6 +21,12 @@ export function registerConnectionIpc(
   });
   handle(CONNECTION_CHANNELS.connect, 2, (_window, [id, password]) => manager.connect(readId(id), readPassword(password)));
   handle(CONNECTION_CHANNELS.disconnect, 1, (_window, [id]) => manager.disconnect(readId(id)));
+  handle(CONNECTION_CHANNELS.tnsAliases, 1, (_window, [directory]) => {
+    if (typeof directory !== 'string' || directory.length > 4096 || !manager.clientDirectoryIsAuthorized(directory)) {
+      throw new ConnectionError('Selecciona la carpeta de Oracle Instant Client desde el diálogo del sistema.');
+    }
+    return manager.tnsAliases(directory);
+  });
   let checking = false;
   handle(CONNECTION_CHANNELS.checkClient, 1, async (_window, [directory]) => {
     if (typeof directory !== 'string' || directory.length > 4096 || /[\x00-\x1f\x7f]/.test(directory)

@@ -22,7 +22,7 @@ La actualización conserva las preferencias y los datos del usuario. Para hacer 
 1. Descomprime el paquete oficial en una carpeta local. Instala el redistribuible de Visual C++ indicado por Oracle para ese paquete.
 2. En **Explorador → Conexiones**, abre un perfil nuevo o edita uno desconectado. Desde **Configurar cliente…**, selecciona la carpeta que contiene `oci.dll` o usa el cliente reconocido por el sistema.
 3. Pulsa **Comprobar cliente**. El asistente comprueba la arquitectura del DLL cuando se eligió una carpeta en Windows y muestra la versión si el cliente carga en modo Thick.
-4. Pulsa **Usar en este perfil**. Completa host, puerto, usuario y **SID** o **Service Name** conforme a tu servidor. Pulsa **Probar conexión** para verificar autenticación y permisos, y guarda el perfil para recordar la carpeta elegida.
+4. Pulsa **Usar en este perfil**. Elige **Alias TNS** si ya tienes un `tnsnames.ora`, o completa el host y el puerto con **SID** o **Service Name**. Introduce tu usuario. Pulsa **Probar conexión** para verificar autenticación y permisos, y guarda el perfil para recordar la carpeta elegida.
 
 Windows puede informar **DPI-1047** si la carpeta, su arquitectura o alguna DLL dependiente es incorrecta. Comprueba el paquete, `oci.dll` y el redistribuible. Reinicia SQL Studio antes de usar una instalación de Oracle Client diferente de la que ya cargó una conexión.
 

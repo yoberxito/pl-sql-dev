@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { safeStorage, type BrowserWindow } from 'electron';
@@ -8,6 +8,7 @@ import type { ConnectionSave } from '../shared/connections';
 import { ConnectionManager } from './connections/connection-manager';
 import { ThickOracle, type OracleDriver, type OracleSession } from './connections/oracle-driver';
 import { ProfileStore, systemVault, type CredentialVault } from './connections/profile-store';
+import { listTnsAliases, tnsConfigDirectory } from './connections/tns';
 import { readSettings } from './connections/validation';
 
 export async function verifyConnections(window: BrowserWindow): Promise<void> {
@@ -77,6 +78,21 @@ async function verifyManager(): Promise<void> {
     }, new ThickOracle(driver)).save(draft), /Almacén bloqueado/);
     assert.deepEqual(store.read(), []);
 
+    const configDirectory = join(directory, 'network', 'admin');
+    mkdirSync(configDirectory, { recursive: true });
+    writeFileSync(join(configDirectory, 'tnsnames.ora'), [
+      '# OMITIR=(DESCRIPTION=())',
+      'IFILE=local.ora',
+      'DEV,',
+      '"DEV.WORLD" =',
+      '  (DESCRIPTION=(ADDRESS=(HOST="or(a)#cle"))(CONNECT_DATA=(SERVICE_NAME=DEV)))',
+      'dev=(DESCRIPTION=(ADDRESS=(HOST=other)))',
+      'INCOMPLETO=(DESCRIPTION=',
+    ].join('\n'));
+    assert.equal(tnsConfigDirectory(directory, {}), configDirectory);
+    assert.equal(tnsConfigDirectory(directory, { TNS_ADMIN: directory }), directory);
+    assert.deepEqual(listTnsAliases(configDirectory), ['DEV', 'DEV.WORLD']);
+
     const clientDirectory = manager.approveClientDirectory(directory);
     const [first] = manager.save({ ...draft, clientDirectory });
     assert.ok(first.hasPassword && !first.connected);
@@ -122,6 +138,13 @@ async function verifyManager(): Promise<void> {
     await manager.remove(second.id);
     assert.ok(opened[2].closed);
     await manager.connect(first.id, 'one-use-password');
+    const tns = manager.save({ ...draft, name: 'Oracle TNS', clientDirectory, target: 'tns',
+      tnsAlias: 'DEV.WORLD', host: '', rememberPassword: true }).find(profile => profile.target === 'tns')!;
+    assert.equal(store.read().find(profile => profile.id === tns.id)?.tnsAlias, 'DEV.WORLD');
+    assert.throws(() => readSettings({ ...tns, tnsAlias: '(DESCRIPTION=...)' }), /alias TNS/i);
+    assert.throws(() => manager.save({ ...tns, tnsAlias: 'OTRO', rememberPassword: true }), /Introduce/);
+    await manager.test(tns);
+    assert.equal(requests.at(-1)?.connectString, 'DEV.WORLD');
     await manager.shutdown();
     assert.ok(opened[3].closed);
     await assert.rejects(manager.connect(first.id, password), /cerrando/);
@@ -190,6 +213,16 @@ async function verifyConnectionUi(): Promise<void> {
   if (wizard.open || !document.querySelector('dialog[open] input[name="clientDirectory"]')) {
     throw new Error('El asistente no devolvió el control al perfil');
   }
+
+  const target = document.querySelector<HTMLSelectElement>('select[name="target"]')!;
+  target.value = 'tns';
+  target.dispatchEvent(new Event('change', { bubbles: true }));
+  await waitFor(() => !!document.querySelector('input[name="tnsAlias"]') && !document.querySelector('input[name="host"]')
+    && !document.querySelector('dialog fieldset:disabled'));
+  fill('tnsAlias', 'LOCAL.TEST');
+  target.value = 'service';
+  target.dispatchEvent(new Event('change', { bubbles: true }));
+  await waitFor(() => !!document.querySelector('input[name="host"]'));
 
   fill('name', 'Perfil de prueba');
   fill('host', 'ora.example.invalid');
