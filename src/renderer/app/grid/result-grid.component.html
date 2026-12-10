@@ -16,6 +16,7 @@
     }
   } @else {
     <span class="identity">Solo lectura</span>
+    @if (statement?.readOnlyReason; as reason) { <span class="identity">{{ reason }}</span> }
     @if (table || statement?.table) {
       <button type="button" [disabled]="busy() || executionBusy" (click)="open()">Editar datos de la tabla</button>
     }

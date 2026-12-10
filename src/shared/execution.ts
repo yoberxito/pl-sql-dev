@@ -42,6 +42,7 @@ export interface StatementResult {
   columns?: string[];
   table?: TableRef;
   grid?: TableGrid;
+  readOnlyReason?: string;
   rows?: SqlCell[][];
   truncated?: boolean;
   outBinds?: Record<string, SqlCell | SqlCell[]>;

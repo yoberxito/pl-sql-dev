@@ -29,6 +29,12 @@ export function createGridFixture(owner: string) {
         return data(quoteOwner(binds) === owner && ['EMPLOYEES', 'NO_KEY'].includes(String(binds.name))
           ? [{ objectId: binds.name === 'NO_KEY' ? 2 : 1, lastDdl: '20261204090000', owner, name: binds.name, rowidAllowed: 'Y' }] : []);
       }
+      if (sql === metadata.resolveRelation) {
+        const name = bindValue(binds.reference);
+        if (name === '"STAFF"') return { outBinds: { owner, name: 'EMPLOYEES', objectId: 1, databaseLink: null } };
+        if (name === '"REMOTE_STAFF"') return { outBinds: { owner, name: 'EMPLOYEES', objectId: 1, databaseLink: 'REMOTE' } };
+        return {};
+      }
       if (sql === metadata.tableColumns) {
         return data(fields.map(([name, oracleType, nullable]) => ({ name, oracleType, nullable, virtual: 'N' })));
       }
@@ -37,7 +43,7 @@ export function createGridFixture(owner: string) {
       if (/^SAVEPOINT SS[GI]_/.test(sql)) { saved = rows.map(row => [...row]); return {}; }
       if (/^ROLLBACK TO SAVEPOINT SS[GI]_/.test(sql)) { rows = saved; return {}; }
       if (sql.includes(`FROM ${unkeyed} WHERE ROWNUM`)) return data([['1', 'ROWID test', null, null, null, null, rowId]]);
-      if (sql.includes(`FROM ${qualified} WHERE ROWNUM`)) {
+      if (new RegExp(`FROM ${qualified}(?: c| "MiAlias")? WHERE ROWNUM`, 'i').test(sql)) {
         if (/FOR UPDATE(?: NOWAIT)?$/.test(sql)) {
           assert.equal(options.autoCommit, false);
           const filter = /ID IN \((:\w+|\d+)\)/i.exec(sql)?.[1];
@@ -103,6 +109,10 @@ export async function verifyGrid(window: BrowserWindow): Promise<void> {
   assert.deepEqual(lockedSelectTable(`select * from "HR"."EMPLOYEES" where id in (1, 2) and name='FOR UPDATE' for update nowait`), {
     table: { owner: 'HR', name: 'EMPLOYEES' }, predicate: "id in (1, 2) and name='FOR UPDATE'", lock: 'FOR UPDATE NOWAIT',
   });
+  assert.deepEqual(lockedSelectTable('select * from employees c where c.id in (1, 2) for update'), {
+    table: { name: 'EMPLOYEES' }, alias: 'c', predicate: 'c.id in (1, 2)', lock: 'FOR UPDATE',
+  });
+  assert.equal(lockedSelectTable('select * from employees "MiAlias" for update')?.alias, '"MiAlias"');
   assert.equal(lockedSelectTable('select * from A for update wait 12')?.lock, 'FOR UPDATE WAIT 12');
   assert.equal(lockedSelectTable('select * from A where id=1 order by id for update'), undefined);
   assert.equal(lockedSelectTable('select * from A where id=1 union select * from B for update'), undefined);
@@ -230,9 +240,9 @@ export async function verifyLockedGrid(window: BrowserWindow): Promise<void> {
       resolve();
     }, 50))
   `);
-  await window.webContents.insertText('select * from employees where ID IN (1) for update;');
+  await window.webContents.insertText('select * from employees c where c.ID IN (1) for update;');
   await window.webContents.executeJavaScript(`(${verifyLockedGridUi.toString()})()`);
-  console.log('OK: FOR UPDATE filtrado, identidad de fila, altas, bajas y actualización con los mismos binds');
+  console.log('OK: FOR UPDATE con alias o sinónimo local, altas, bajas y actualización con los mismos binds');
 }
 
 async function verifyLockedIpc(): Promise<void> {
@@ -240,7 +250,13 @@ async function verifyLockedIpc(): Promise<void> {
   const profiles = await api.connections.list();
   const profile = profiles.ok && profiles.value.find(item => item.connected);
   if (!profile) throw new Error('Falta el perfil FOR UPDATE');
-  const sql = 'SELECT * FROM employees WHERE ID IN (:selectedId) FOR UPDATE NOWAIT';
+  const remote = await api.execution.run(profile.id, crypto.randomUUID(),
+    { text: 'SELECT * FROM remote_staff c WHERE c.ID IN (3) FOR UPDATE', firstLine: 1, mode: 'selection', cursor: 0 },
+    [], false);
+  if (!remote.ok || remote.value.statements[0]?.grid || !remote.value.statements[0]?.readOnlyReason) {
+    throw new Error('Un sinónimo remoto debe conservar una vista previa de solo lectura');
+  }
+  const sql = 'SELECT * FROM staff c WHERE c.ID IN (:selectedId) FOR UPDATE NOWAIT';
   const result = await api.execution.run(profile.id, crypto.randomUUID(),
     { text: sql, firstLine: 1, mode: 'selection', cursor: 0 },
     [{ name: 'SELECTEDID', type: 'number', direction: 'in', value: 3 }], false);

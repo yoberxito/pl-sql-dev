@@ -173,6 +173,7 @@ export class SqlEngine {
           ...info, ...preview,
           table: preview.columns && !job.cancelled ? await this.tableRef(session, statement.text) : undefined, elapsedMs: elapsed(time), status: 'ok',
           message: preview.message,
+          readOnlyReason: locked ? 'Oracle no proporcionó una tabla local con clave primaria o ROWID verificable.' : undefined,
         });
       } catch (error) {
         job.session = undefined;

@@ -21,3 +21,15 @@ export const primaryKey = `
     ON cc.owner=c.owner AND cc.constraint_name=c.constraint_name AND cc.table_name=c.table_name
   WHERE c.owner=:owner AND c.table_name=:name AND c.constraint_type='P' AND c.status='ENABLED'
   ORDER BY cc.position`;
+
+export const resolveRelation = `
+  DECLARE
+    part2 VARCHAR2(512);
+    partType NUMBER;
+  BEGIN
+    SYS.DBMS_UTILITY.NAME_RESOLVE(:reference, 0, :owner, :name, part2,
+      :databaseLink, partType, :objectId);
+    IF part2 IS NOT NULL THEN
+      :objectId := NULL;
+    END IF;
+  END;`;

@@ -112,7 +112,7 @@ Edita una celda con doble clic y confirma el valor con Enter. Usa **Agregar fila
 
 Usa **Previsualizar cambios** y **Confirmar y aplicar**. El proceso principal vuelve a verificar las filas y usa binds. Si falla una operación, revierte el lote al SAVEPOINT y conserva los cambios pendientes previos de la sesión. Usa **COMMIT** o **ROLLBACK** en esa sesión para finalizar la transacción.
 
-Un `SELECT * FROM tabla WHERE … FOR UPDATE` ejecutado por separado abre los resultados en modo editable si SQL Studio puede verificar la tabla y su clave primaria o ROWID. **Agregar fila** y **Eliminar** preparan cambios para su confirmación. **Actualizar** vuelve a consultar con el mismo filtro y parámetros en la misma sesión. Si una fila nueva queda fuera del filtro, deja de aparecer al actualizar. Usa **COMMIT** o **ROLLBACK** para cerrar la transacción y liberar los bloqueos.
+Un `SELECT * FROM tabla c WHERE … FOR UPDATE` ejecutado por separado abre los resultados en modo editable si SQL Studio puede verificar la tabla y su clave primaria o ROWID. También admite sinónimos que Oracle resuelva a una tabla local. **Agregar fila** y **Eliminar** preparan cambios para su confirmación. **Actualizar** vuelve a consultar con el mismo filtro y parámetros en la misma sesión. Si una fila nueva queda fuera del filtro, deja de aparecer al actualizar. Usa **COMMIT** o **ROLLBACK** para cerrar la transacción y liberar los bloqueos.
 
 ## Importación y exportación
 

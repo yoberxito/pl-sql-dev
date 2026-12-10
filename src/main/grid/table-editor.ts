@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { CellChange, RowChange, TableColumn, TableGrid, TableRef, TableRow, TableValue } from '../../shared/grid';
 import type { ConnectionManager } from '../connections/connection-manager';
-import { closeResultSets, describeOracleError, type OracleBinds, type OracleSession } from '../connections/oracle-driver';
+import { closeResultSets, describeOracleError, oracleErrorCode, type OracleBinds, type OracleSession } from '../connections/oracle-driver';
 import { ConnectionError } from '../connections/validation';
 import type { LockedSelect } from './table-ref';
 import * as metadata from './metadata';
@@ -25,7 +25,7 @@ const maxSnapshots = 8;
 
 export class TableEditor {
   private readonly snapshots = new Map<string, Snapshot>();
-  constructor(private readonly sessions: Pick<ConnectionManager, 'withSession'>, private readonly driver: GridConstants) {}
+  constructor(private readonly sessions: Pick<ConnectionManager, 'withSession'>, private readonly driver: GridConstants & { BIND_OUT: number; NUMBER: unknown }) {}
 
   open(profile: string, ref: TableRef): Promise<TableGrid> {
     return this.use(profile, async session => (await this.load(profile, session, ref))!);
@@ -37,25 +37,25 @@ export class TableEditor {
 
   refresh(id: string): Promise<TableGrid> {
     const snapshot = this.snapshots.get(id);
-    if (!snapshot?.locked) throw new ConnectionError('Vuelve a ejecutar la consulta para recuperar sus filas.');
+    const locked = snapshot?.locked;
+    if (!snapshot || !locked) throw new ConnectionError('Vuelve a ejecutar la consulta para recuperar sus filas.');
     return this.use(snapshot.profile, async session => {
       if (session !== snapshot.session || this.snapshots.get(id) !== snapshot) {
         throw new ConnectionError('La sesión o la tabla cambiaron. Vuelve a ejecutar la consulta.');
       }
-      const refreshed = await this.load(snapshot.profile, session, snapshot.table, snapshot.locked);
+      const refreshed = await this.load(snapshot.profile, session, locked.select.table, locked, undefined, snapshot.table);
       if (!refreshed) throw new ConnectionError('La tabla dejó de admitir edición. Vuelve a ejecutar la consulta.');
       this.snapshots.delete(id);
       return refreshed;
     });
   }
 
-  private async load(profile: string, session: OracleSession, ref: TableRef, locked?: LockedRows, cancelled = () => false): Promise<TableGrid | undefined> {
-    let table: TableInfo;
-    try {
-      table = await this.table(session, ref);
-    } catch (error) {
-      if (locked && error instanceof ConnectionError) return undefined;
-      throw error;
+  private async load(profile: string, session: OracleSession, ref: TableRef, locked?: LockedRows,
+    cancelled = () => false, expected?: TableInfo): Promise<TableGrid | undefined> {
+    const table = locked ? await this.resolveLockedTable(session, ref) : await this.table(session, ref);
+    if (!table || cancelled()) return undefined;
+    if (expected && (expected.objectId !== table.objectId || expected.lastDdl !== table.lastDdl)) {
+      throw new ConnectionError('La consulta ahora apunta a otro objeto o a una tabla que cambió. Vuelve a ejecutarla.');
     }
     const binds = { owner: table.owner, name: table.name };
     const dictionaryColumns = await this.dictionary<ColumnInfo>(session, metadata.tableColumns, binds, 1001);
@@ -87,7 +87,9 @@ export class TableEditor {
     let capBind = 'cap';
     while (Object.hasOwn(locked?.binds ?? {}, capBind.toUpperCase())) capBind += '_';
     const predicate = locked?.select.predicate;
-    const query = `SELECT ${this.projections(columns)}${identity === 'ROWID' ? ', ROWIDTOCHAR(ROWID)' : ''} FROM ${qualified(table)} WHERE ROWNUM <= :${capBind}`
+    const alias = locked?.select.alias ?? (locked && ref.name !== table.name ? quoteIdentifier(ref.name) : undefined);
+    const from = qualified(table) + (alias ? ` ${alias}` : '');
+    const query = `SELECT ${this.projections(columns)}${identity === 'ROWID' ? ', ROWIDTOCHAR(ROWID)' : ''} FROM ${from} WHERE ROWNUM <= :${capBind}`
       + (predicate ? ` AND (\n${predicate}\n)` : '') + (locked ? ` ${locked.select.lock}` : '');
     const batchSize = 25;
     const result = await session.execute<unknown[]>(query, { ...locked?.binds, [capBind]: maxRows + 1 },
@@ -233,8 +235,35 @@ export class TableEditor {
     return columns.map(column => projection(column.name, column.type)).join(', ');
   }
 
-  private async table(session: OracleSession, ref: TableRef): Promise<TableInfo> {
+  private async resolveLockedTable(session: OracleSession, ref: TableRef): Promise<TableInfo | undefined> {
+    const direct = await this.findTable(session, ref);
+    if (direct) return direct;
+    const output = { dir: this.driver.BIND_OUT, type: this.driver.STRING, maxSize: 512 };
+    const reference = ref.owner ? qualified({ owner: ref.owner, name: ref.name }) : quoteIdentifier(ref.name);
+    let resolved: Record<string, unknown> | undefined;
+    try {
+      const result = await session.execute(metadata.resolveRelation, {
+        reference, owner: output, name: output, databaseLink: output,
+        objectId: { dir: this.driver.BIND_OUT, type: this.driver.NUMBER },
+      }, this.options(1));
+      resolved = result.outBinds;
+    } catch (error) {
+      if (['ORA-00942', 'ORA-01031', 'ORA-01775', 'ORA-04043', 'ORA-06550'].includes(oracleErrorCode(error) ?? '')) return undefined;
+      throw error;
+    }
+    if (!resolved || resolved.databaseLink || typeof resolved.objectId !== 'number'
+      || typeof resolved.owner !== 'string' || typeof resolved.name !== 'string') return undefined;
+    const table = await this.findTable(session, { owner: resolved.owner, name: resolved.name });
+    return table?.objectId === resolved.objectId ? table : undefined;
+  }
+
+  private async findTable(session: OracleSession, ref: TableRef): Promise<TableInfo | undefined> {
     const [table] = await this.dictionary<TableInfo>(session, metadata.heapTable, { owner: ref.owner ?? '', name: ref.name }, 1);
+    return table;
+  }
+
+  private async table(session: OracleSession, ref: TableRef): Promise<TableInfo> {
+    const table = await this.findTable(session, ref);
     if (!table) throw new ConnectionError('El objeto no es una tabla local editable o no es visible para esta sesión.');
     return table;
   }
@@ -262,7 +291,7 @@ export class TableEditor {
   }
 }
 
-function qualified(table: TableInfo): string {
+function qualified(table: Pick<TableInfo, 'owner' | 'name'>): string {
   return `${quoteIdentifier(table.owner)}.${quoteIdentifier(table.name)}`;
 }
 
