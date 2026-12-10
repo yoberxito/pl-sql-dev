@@ -69,6 +69,11 @@ async function verifyTransferIpc(): Promise<void> {
     mapping: [{ column: 'ID', source: 0 }, { column: 'NAME', source: 1 }] };
   const inspected = await api.target(profile, table);
   if (!inspected.ok || inspected.value.columns[0]?.type !== 'number') throw new Error('No cargó el metadato destino');
+  const withVirtual = await api.target(profile, { owner: table.owner, name: 'NO_KEY' });
+  if (!withVirtual.ok || !withVirtual.value.columns.some(column => column.name === 'NAME')
+    || withVirtual.value.columns.some(column => column.name === 'UPPER_NAME')) {
+    throw new Error('La importación interpretó mal los indicadores NO y YES de VIRTUAL_COLUMN');
+  }
   const source = await api.sheet(first.file, first.sheet, true);
   if (!source.ok || source.value.samples[0]?.values[1] !== '0007') throw new Error('El lector CSV perdió ceros iniciales');
   const checked = await api.preview(first);

@@ -164,11 +164,11 @@ export class TableImporter {
     const table = (await session.execute<TableInfo>(heapTable, { owner: ref.owner ?? '', name: ref.name }, options)).rows?.[0];
     if (!table) throw new ConnectionError('Selecciona una tabla local visible para la sesión.');
     const result = await session.execute<{
-      name: string; oracleType: string; nullable: string; virtual: string;
+      name: string; oracleType: string; nullable: string; virtual: 'YES' | 'NO';
       precision?: number | null; scale?: number | null; byteLength?: number; charLength?: number; charUsed?: string | null;
     }>(tableColumns, { owner: table.owner, name: table.name }, options);
     const columns: Column[] = (result.rows ?? [])
-      .filter(info => info.virtual === 'N' && category(info.oracleType) !== 'other')
+      .filter(info => info.virtual === 'NO' && category(info.oracleType) !== 'other')
       .map(info => ({ ...info, type: category(info.oracleType), nullable: info.nullable === 'Y' }));
     if (!columns.length) throw new ConnectionError('La tabla no tiene columnas compatibles para importar.');
     return { table, columns, target: { owner: table.owner, name: table.name, columns: columns.map(

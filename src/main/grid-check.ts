@@ -36,13 +36,20 @@ export function createGridFixture(owner: string) {
         return {};
       }
       if (sql === metadata.tableColumns) {
-        return data(fields.map(([name, oracleType, nullable]) => ({ name, oracleType, nullable, virtual: 'N' })));
+        const columns = fields.map(([name, oracleType, nullable], index) =>
+          ({ name, oracleType, nullable, columnId: index + 1, virtual: 'NO' }));
+        if (binds.name === 'NO_KEY') columns.push({
+          name: 'UPPER_NAME', oracleType: 'VARCHAR2', nullable: 'Y', columnId: fields.length + 1, virtual: 'YES',
+        });
+        return data(columns);
       }
       if (sql === metadata.primaryKey) return data(binds.name === 'NO_KEY' ? [] : [{ name: 'ID' }]);
       if (sql.startsWith("SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA')")) return data([[owner]]);
       if (/^SAVEPOINT SS[GI]_/.test(sql)) { saved = rows.map(row => [...row]); return {}; }
       if (/^ROLLBACK TO SAVEPOINT SS[GI]_/.test(sql)) { rows = saved; return {}; }
-      if (sql.includes(`FROM ${unkeyed} WHERE ROWNUM`)) return data([['1', 'ROWID test', null, null, null, null, rowId]]);
+      if (sql.includes(`FROM ${unkeyed} WHERE ROWNUM`) || sql.includes(`FROM ${unkeyed} c WHERE ROWNUM`)) {
+        return data([['1', 'ROWID test', null, null, null, null, 'ROWID TEST', rowId]]);
+      }
       if (new RegExp(`FROM ${qualified}(?: c| "MiAlias")? WHERE ROWNUM`, 'i').test(sql)) {
         if (/FOR UPDATE(?: NOWAIT)?$/.test(sql)) {
           assert.equal(options.autoCommit, false);
@@ -57,7 +64,7 @@ export function createGridFixture(owner: string) {
         assert.equal(options.autoCommit, false);
         if (sql.includes(unkeyed)) {
           assert.equal(binds.rid, rowId);
-          return data([['1', 'ROWID test', null, null, null, null]]);
+          return data([['1', 'ROWID test', null, null, null, null, 'ROWID TEST']]);
         }
         const key = Number(bindValue(binds.k0));
         return data(rows.filter(row => Number(row[0]) === key).map(row => [...row]));
@@ -167,6 +174,13 @@ async function verifyTableIpc(): Promise<void> {
 
   const byRowid = await api.grid.open(profile.id, { owner: 'HR', name: 'NO_KEY' });
   if (!byRowid.ok || byRowid.value.identity !== 'ROWID') throw new Error('No se habilitó ROWID físico');
+  const virtual = byRowid.value.columns.findIndex(column => column.name === 'UPPER_NAME');
+  if (!byRowid.value.columns[1].writable || virtual < 0 || byRowid.value.columns[virtual].writable) {
+    throw new Error('La grilla interpretó mal los indicadores NO y YES de VIRTUAL_COLUMN');
+  }
+  if ((await api.grid.apply(byRowid.value.id, [{ action: 'insert', values: [{ column: virtual, value: 'GRACE' }] }], true)).ok) {
+    throw new Error('La grilla permitió insertar en una columna virtual');
+  }
   const updated = await api.grid.apply(byRowid.value.id, [
     { action: 'update', row: byRowid.value.rows[0].id, values: [{ column: 1, value: 'ROWID actualizado' }] },
   ], true);
@@ -251,6 +265,13 @@ async function verifyLockedIpc(): Promise<void> {
   const profiles = await api.connections.list();
   const profile = profiles.ok && profiles.value.find(item => item.connected);
   if (!profile) throw new Error('Falta el perfil FOR UPDATE');
+  const rowidResult = await api.execution.run(profile.id, crypto.randomUUID(),
+    { text: 'SELECT * FROM no_key c WHERE c.ID IN (1) FOR UPDATE', firstLine: 1, mode: 'selection', cursor: 0 }, [], false);
+  const rowidGrid = rowidResult.ok && rowidResult.value.statements[0]?.grid;
+  if (!rowidGrid || rowidGrid.identity !== 'ROWID' || rowidGrid.rows.length !== 1
+    || !rowidGrid.columns.slice(0, 6).every(column => column.writable) || rowidGrid.columns[6]?.writable !== false) {
+    throw new Error('FOR UPDATE con ROWID clasificó incorrectamente las columnas físicas y virtuales');
+  }
   const remote = await api.execution.run(profile.id, crypto.randomUUID(),
     { text: 'SELECT * FROM remote_staff c WHERE c.ID IN (3) FOR UPDATE', firstLine: 1, mode: 'selection', cursor: 0 },
     [], false);

@@ -8,7 +8,7 @@ import * as metadata from './metadata';
 import { category, closeLob, isLob, lobLimit, previewLimit, projection, quoteIdentifier, readLob, valueBind, type GridConstants } from './values';
 
 interface TableInfo { objectId: number; lastDdl: string; owner: string; name: string; rowidAllowed: 'Y' | 'N' }
-interface ColumnInfo { name: string; oracleType: string; nullable: 'Y' | 'N'; virtual: 'Y' | 'N'; columnId?: number | null }
+interface ColumnInfo { name: string; oracleType: string; nullable: 'Y' | 'N'; virtual: 'YES' | 'NO'; columnId: number | null }
 interface LockedRows { select: LockedSelect; binds: OracleBinds }
 interface Snapshot {
   profile: string;
@@ -68,7 +68,7 @@ export class TableEditor {
     const keyNames = new Set(keys.map(key => key.name));
     const columns: TableColumn[] = rawColumns.map(column => {
       const type = category(column.oracleType);
-      return { name: column.name, oracleType: column.oracleType, type, writable: type !== 'other' && column.virtual === 'N',
+      return { name: column.name, oracleType: column.oracleType, type, writable: type !== 'other' && column.virtual === 'NO',
         key: keyNames.has(column.name), nullable: column.nullable === 'Y' };
     });
     const keyPositions = keys.map(key => columns.findIndex(column => column.name === key.name));

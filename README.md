@@ -24,7 +24,7 @@ El modo de desarrollo usa Angular en `127.0.0.1:4200`. Angular recompila el rend
 
 ## Distribución para Windows
 
-La versión 0.2.0 genera `SQL-Studio-Setup-0.2.0-x64.exe` en `release/`. El instalador incluye accesos directos y desinstalador. Consulta los requisitos de Oracle y el procedimiento de actualización. [Instalación](docs/instalacion.md)
+La versión 0.2.1 genera `SQL-Studio-Setup-0.2.1-x64.exe` en `release/`. El instalador incluye accesos directos y desinstalador. Consulta los requisitos de Oracle y el procedimiento de actualización. [Instalación](docs/instalacion.md)
 
 [Manual de usuario](docs/manual-de-usuario.md) · [Notas de versión](CHANGELOG.md)
 

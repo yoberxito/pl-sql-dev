@@ -1,5 +1,10 @@
 # Notas de versión
 
+## SQL Studio 0.2.1
+
+- Corrige la lectura de `VIRTUAL_COLUMN` del diccionario Oracle. Las columnas físicas de tipos compatibles se pueden editar y recibir datos pegados desde Excel, también en resultados `FOR UPDATE` identificados por `ROWID`. Las columnas virtuales conservan su protección.
+- Corrige la selección de columnas de destino para importar archivos Excel y CSV.
+
 ## SQL Studio 0.2.0
 
 - Instalador asistido NSIS para Windows x64, con icono de la aplicación, accesos directos, desinstalador y conservación de los datos del usuario.

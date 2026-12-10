@@ -1,6 +1,6 @@
 {
   "name": "sql-studio",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Entorno de escritorio para desarrollo SQL y PL/SQL",
   "author": "SQL Studio contributors",
   "private": true,
