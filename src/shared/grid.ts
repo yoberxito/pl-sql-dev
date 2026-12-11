@@ -1,9 +1,12 @@
 import type { ConnectionResult } from './connections';
 
+export const MAX_GRID_CHANGES = 200;
+
 export const GRID_CHANNELS = {
   open: 'grid:open',
   refresh: 'grid:refresh',
   apply: 'grid:apply',
+  applyAndCommit: 'grid:apply-and-commit',
   readClipboard: 'grid:read-clipboard',
   writeClipboard: 'grid:write-clipboard',
 } as const;
@@ -39,10 +42,12 @@ export type RowChange =
   | { action: 'insert'; values: CellChange[] }
   | { action: 'update'; row: string; values: CellChange[] }
   | { action: 'delete'; row: string };
+export interface GridCommitResult { applied: number; commitError?: string }
 export interface GridApi {
   open(profile: string, table: TableRef): Promise<ConnectionResult<TableGrid>>;
   refresh(grid: string): Promise<ConnectionResult<TableGrid>>;
   apply(grid: string, changes: RowChange[], confirmed: boolean): Promise<ConnectionResult<number>>;
+  applyAndCommit(grid: string, changes: RowChange[], confirmed: boolean): Promise<ConnectionResult<GridCommitResult>>;
   readClipboard(): Promise<ConnectionResult<string>>;
   writeClipboard(text: string): Promise<ConnectionResult<void>>;
 }

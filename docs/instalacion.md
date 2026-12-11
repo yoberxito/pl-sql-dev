@@ -11,7 +11,7 @@ Descarga el cliente desde Oracle y revisa los términos aplicables antes de inst
 
 ## Instalar o actualizar
 
-1. Descarga `SQL-Studio-Setup-0.2.1-x64.exe` y compara su SHA-256 con el valor de la distribución. En PowerShell puedes usar `Get-FileHash .\SQL-Studio-Setup-0.2.1-x64.exe -Algorithm SHA256`.
+1. Descarga `SQL-Studio-Setup-0.2.2-x64.exe` y compara su SHA-256 con el valor de la distribución. En PowerShell puedes usar `Get-FileHash .\SQL-Studio-Setup-0.2.2-x64.exe -Algorithm SHA256`.
 2. Cierra SQL Studio si lo tienes abierto. Ejecuta el instalador y elige la instalación para tu usuario y la carpeta de destino. Solo el modo para todos los usuarios requiere iniciar el instalador con permisos de administrador.
 3. Inicia **SQL Studio** desde el menú Inicio o el acceso directo del escritorio. La versión aparece en la barra de estado.
 

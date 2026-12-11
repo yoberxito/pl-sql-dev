@@ -52,7 +52,11 @@
 <dialog #preview aria-labelledby="grid-preview-title">
   @if (grid(); as table) {
     <h2 id="grid-preview-title">Cambios en {{ table.owner }}.{{ table.name }}</h2>
-    <p>La confirmación aplica las operaciones en la transacción actual. El COMMIT es independiente.</p>
+    @if (commitPreview()) {
+      <p>Esta acción aplica el lote y hace COMMIT de todos los cambios pendientes de la sesión{{ profileLabel ? ' ' + profileLabel : '' }}.</p>
+    } @else {
+      <p>La confirmación aplica las operaciones en la transacción actual. El COMMIT es independiente.</p>
+    }
     <ol class="change-list">
       @for (entry of changeList(); track entry[0]) {
         <li>
@@ -83,7 +87,9 @@
     </ol>
     <div class="grid-tools">
       <button type="button" (click)="preview.close()">Cancelar</button>
-      <button class="accent" type="button" [disabled]="busy() || executionBusy" (click)="apply()">Confirmar y aplicar</button>
+      <button class="accent" type="button" [disabled]="busy() || executionBusy" (click)="apply()">
+        {{ commitPreview() ? 'Aplicar y confirmar (COMMIT)' : 'Confirmar y aplicar' }}
+      </button>
     </div>
   }
 </dialog>

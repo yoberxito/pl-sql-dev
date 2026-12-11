@@ -1,5 +1,11 @@
 # Notas de versión
 
+## SQL Studio 0.2.2
+
+- Pega un bloque de Excel sobre filas existentes e inserta las filas sobrantes en el mismo lote de hasta 200 registros.
+- Permite revisar, aplicar y confirmar los cambios de la grilla desde el botón COMMIT.
+- Convierte fechas `DD/MM/AAAA` del portapapeles al formato de la grilla al pegarlas en columnas DATE.
+
 ## SQL Studio 0.2.1
 
 - Corrige la lectura de `VIRTUAL_COLUMN` del diccionario Oracle. Las columnas físicas de tipos compatibles se pueden editar y recibir datos pegados desde Excel, también en resultados `FOR UPDATE` identificados por `ROWID`. Las columnas virtuales conservan su protección.

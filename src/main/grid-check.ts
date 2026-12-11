@@ -155,7 +155,8 @@ async function verifyTableIpc(): Promise<void> {
   const update = { action: 'update' as const, row: table.rows[0].id, values: [{ column: 1, value: "O'Reilly" }] };
   const invalid = { action: 'update' as const, row: table.rows[1].id, values: [{ column: 1, value: 'FORCE_ERROR' }] };
   if ((await api.grid.apply(table.id, [update], false)).ok) throw new Error('La grilla aplicó una edición sin confirmación');
-  const failed = await api.grid.apply(table.id, [update, invalid], true);
+  if ((await api.grid.applyAndCommit(table.id, [update], false)).ok) throw new Error('La grilla confirmó una edición sin vista previa');
+  const failed = await api.grid.applyAndCommit(table.id, [update, invalid], true);
   if (failed.ok || !failed.message.includes('ORA-02290')) throw new Error('El lote inválido no fue rechazado');
   const restored = await api.grid.open(profile.id, ref);
   if (!restored.ok || restored.value.rows[0].values[1] !== 'Ada') throw new Error('El lote fallido no revirtió la primera fila');
@@ -304,14 +305,14 @@ async function verifyLockedGridUi(): Promise<void> {
     .find(button => button.textContent?.trim() === name);
   const gridRows = () => [...document.querySelectorAll('.ag-center-cols-container .ag-row')]
     .sort((left, right) => Number(left.getAttribute('row-index')) - Number(right.getAttribute('row-index')));
-  const cell = (row: Element, index: number) => row.querySelector<HTMLElement>(`[col-id="field-${index}"]`);
-  const paste = async (tsv: string, message: string, checkbox?: HTMLInputElement) => {
+  const cell = (row: Element | undefined, index: number) => row?.querySelector<HTMLElement>(`[col-id="field-${index}"]`);
+  const paste = async (tsv: string, message: string, target?: HTMLElement) => {
     const result = await window.sqlStudio!.grid.writeClipboard(tsv);
     if (!result.ok) throw new Error(result.message);
     const button = byText('.grid-tools button', 'Pegar');
     if (!button || button.disabled) throw new Error('Pegar no está habilitado en FOR UPDATE');
-    if (checkbox) {
-      checkbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, bubbles: true, cancelable: true }));
+    if (target) {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', code: 'KeyV', ctrlKey: true, bubbles: true, cancelable: true }));
     } else button.click();
     for (let attempt = 0; attempt < 120; attempt++) {
       if (document.querySelector('.grid-status')?.textContent?.includes(message)) return;
@@ -333,7 +334,6 @@ async function verifyLockedGridUi(): Promise<void> {
       if (add.disabled) throw new Error('El candado no habilitó la edición');
       const idCell = cell(gridRows()[0], 0);
       if (!idCell) throw new Error('Falta la clave visible en FOR UPDATE');
-      const originalName = cell(gridRows()[0], 1)?.textContent;
       idCell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
       idCell.click();
       await paste('9\tNombre nuevo\t2026-12-10\t\t\t\tSobra', 'desde esa celda caben 6');
@@ -343,6 +343,45 @@ async function verifyLockedGridUi(): Promise<void> {
       }
       byText('.grid-tools button', 'Descartar')?.click();
       await new Promise(resolve => setTimeout(resolve, 80));
+      const start = cell(gridRows()[0], 0);
+      if (!start) throw new Error('Falta la primera celda para pegar sobre datos existentes');
+      start.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+      start.click();
+      const mixed = ['9\tFila actualizada\t05/09/2016', ...Array.from({ length: 140 }, (_, index) => `${300 + index}\tFila ${index + 1}\t21/11/2016`)];
+      await paste(mixed.join('\r\n'), '1 para actualizar y 140 para agregar', start);
+      document.querySelector<HTMLButtonElement>('.toolbar [aria-label="Commit"]')?.click();
+      for (let wait = 0; wait < 120 && !document.querySelector('dialog[open] .change-list > li'); wait++) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      const previewRows = [...document.querySelectorAll('dialog[open] .change-list > li')];
+      if (previewRows.length !== 141 || !previewRows[0].textContent?.includes('Actualizar fila')
+        || !previewRows[0].textContent?.includes('2016-09-05')
+        || !previewRows.slice(1).every(row => row.textContent?.includes('Agregar fila'))
+        || !previewRows[140].textContent?.includes('2016-11-21')) {
+        throw new Error('La vista previa no separó las actualizaciones y altas del pegado mixto');
+      }
+      const applyAndCommit = byText('dialog[open] button', 'Aplicar y confirmar (COMMIT)');
+      if (!applyAndCommit) throw new Error('El botón COMMIT no abrió la vista previa con confirmación');
+      applyAndCommit.click();
+      for (let wait = 0; wait < 120; wait++) {
+        if (document.querySelector('.grid-status')?.textContent?.includes('141 cambios aplicados y confirmados')
+          && !gridRows().length && unlock.disabled) break;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      if (!document.querySelector('.grid-status')?.textContent?.includes('141 cambios aplicados y confirmados')
+        || gridRows().length || !unlock.disabled) {
+        throw new Error(`No se confirmó el pegado mixto: ${document.querySelector('.grid-status')?.textContent}`);
+      }
+      byText('.grid-tools button', 'Actualizar')?.click();
+      for (let wait = 0; wait < 120 && (gridRows().length !== saved || unlock.disabled); wait++) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      const originalName = cell(gridRows()[0], 1)?.textContent;
+      if (originalName !== 'Fila actualizada' || cell(gridRows()[0], 0)?.textContent !== '1') {
+        throw new Error('Actualizar no mostró el registro confirmado con su clave original');
+      }
+      unlock.click();
+      await new Promise(resolve => setTimeout(resolve, 25));
       add.click();
       await new Promise(resolve => setTimeout(resolve, 100));
       if (gridRows().length !== saved + 1) {
@@ -376,9 +415,9 @@ async function verifyLockedGridUi(): Promise<void> {
       if (!commit || commit.disabled || !rollback || rollback.disabled) throw new Error('Faltan las acciones de transacción en la grilla');
       commit.click();
       await new Promise(resolve => setTimeout(resolve, 25));
-      if (!document.querySelector('.grid-status')?.textContent?.includes('antes del COMMIT')) {
-        throw new Error('COMMIT no detectó las ediciones pendientes de aplicar');
-      }
+      const cancel = byText('dialog[open] button', 'Cancelar');
+      if (!cancel) throw new Error('COMMIT no presentó las ediciones pendientes de aplicar');
+      cancel.click();
       const confirm = window.confirm;
       try { window.confirm = () => true; rollback.click(); } finally { window.confirm = confirm; }
       for (let wait = 0; wait < 120; wait++) {

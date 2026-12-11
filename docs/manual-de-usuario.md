@@ -17,6 +17,8 @@ En un programa PL/SQL, abre el código desde el menú del objeto. Los paquetes o
 
 Para editar datos, abre una tabla verificable con clave primaria o ROWID desde **Objetos**. Puedes agregar filas, editar celdas, pegar datos tabulados o marcar filas para eliminar. **Previsualizar cambios** muestra el lote y **Confirmar y aplicar** lo ejecuta en la transacción de la sesión.
 
+Para actualizar registros e insertar los sobrantes en un solo pegado, abre el candado, haz clic en la primera celda de destino y usa Ctrl+V. El bloque sigue el orden visible de la grilla y la vista previa distingue las actualizaciones de las filas nuevas. Pulsa **COMMIT** y luego **Aplicar y confirmar (COMMIT)** para guardar el lote y los demás cambios pendientes de esa sesión. **ROLLBACK** revierte la transacción y descarta el borrador.
+
 **Archivo → Importar Excel o CSV** permite asignar columnas, validar filas y elegir la política de importación. Revisa los errores antes de confirmar y decide si haces COMMIT o ROLLBACK. Desde la grilla, **Exportar** guarda los datos disponibles o seleccionados en Excel, CSV, JSON e INSERT, o genera un CREATE TABLE a partir de los metadatos visibles.
 
 ## Usa las herramientas y recupera tu trabajo

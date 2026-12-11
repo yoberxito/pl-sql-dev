@@ -126,6 +126,11 @@ export class AppComponent implements OnInit {
   runTransaction(action: 'commit' | 'rollback', workbench: SqlWorkbenchComponent): void {
     const profile = this.transactionProfile(workbench);
     if (!profile) return;
+    const grid = this.resultGrid();
+    if (grid?.grid() && grid.profileId === profile.id) {
+      void grid.transaction(action);
+      return;
+    }
     const confirmed = action === 'commit' && profile.production === true;
     if (confirmed && !window.confirm(`¿Confirmar los cambios pendientes en PRODUCCIÓN · ${profile.name}?`)) return;
     if (!this.leaveGrid()) return;

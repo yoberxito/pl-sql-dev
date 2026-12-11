@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import type { CellChange, RowChange, TableColumn, TableGrid, TableRef, TableRow, TableValue } from '../../shared/grid';
+import type { CellChange, GridCommitResult, RowChange, TableColumn, TableGrid, TableRef, TableRow, TableValue } from '../../shared/grid';
 import type { ConnectionManager } from '../connections/connection-manager';
 import { closeResultSets, describeOracleError, oracleErrorCode, type OracleBinds, type OracleSession } from '../connections/oracle-driver';
 import { ConnectionError } from '../connections/validation';
+import { oracleMessage } from '../errors';
 import type { LockedSelect } from './table-ref';
 import * as metadata from './metadata';
 import { category, closeLob, isLob, lobLimit, previewLimit, projection, quoteIdentifier, readLob, valueBind, type GridConstants } from './values';
@@ -134,7 +135,15 @@ export class TableEditor {
     return grid;
   }
 
-  apply(id: string, changes: RowChange[], confirmed: boolean): Promise<number> {
+  async apply(id: string, changes: RowChange[], confirmed: boolean): Promise<number> {
+    return (await this.applyBatch(id, changes, confirmed, false)).applied;
+  }
+
+  applyAndCommit(id: string, changes: RowChange[], confirmed: boolean): Promise<GridCommitResult> {
+    return this.applyBatch(id, changes, confirmed, true);
+  }
+
+  private applyBatch(id: string, changes: RowChange[], confirmed: boolean, commit: boolean): Promise<GridCommitResult> {
     if (!confirmed) throw new ConnectionError('Confirma los cambios de la vista previa.');
     const snapshot = this.snapshots.get(id);
     if (!snapshot || snapshot.applied) throw new ConnectionError('La edición venció. Actualiza la grilla.');
@@ -177,7 +186,14 @@ export class TableEditor {
       }
       if (snapshot.locked) snapshot.applied = true;
       else this.snapshots.delete(id);
-      return operations.length;
+      if (commit) {
+        try {
+          await session.commit();
+        } catch (error) {
+          return { applied: operations.length, commitError: oracleMessage(error) };
+        }
+      }
+      return { applied: operations.length };
     });
   }
 

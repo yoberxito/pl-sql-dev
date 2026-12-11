@@ -1,6 +1,16 @@
 import type { SqlCell } from '../../../shared/execution';
+import { MAX_GRID_CHANGES, type CellType, type TableValue } from '../../../shared/grid';
 
 const nullToken = '\\N';
+
+export function pastedValue(value: TableValue, type: CellType): TableValue {
+  if (value === null || value === '') return null;
+  if (type === 'date') {
+    const date = /^(\d{2})\/(\d{2})\/(\d{4})([T ]\d{2}:\d{2}:\d{2})?$/.exec(value.trim());
+    if (date) return `${date[3]}-${date[2]}-${date[1]}${date[4] ?? ''}`;
+  }
+  return value;
+}
 
 export function encodeTsv(rows: SqlCell[][]): string {
   return rows.map(row => row.map(value => {
@@ -27,7 +37,7 @@ export function decodeTsv(input: string): Array<Array<string | null>> {
   const line = () => {
     field();
     rows.push(row);
-    if (rows.length > 200) throw new Error('El portapapeles admite hasta 200 filas.');
+    if (rows.length > MAX_GRID_CHANGES) throw new Error(`El portapapeles admite hasta ${MAX_GRID_CHANGES} filas.`);
     row = [];
   };
   for (let i = 0; i < input.length; i++) {

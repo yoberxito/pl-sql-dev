@@ -9,8 +9,8 @@ import {
 } from 'ag-grid-community';
 import type { ExportFormat } from '../../../shared/transfer';
 import type { SqlCell, StatementResult } from '../../../shared/execution';
-import type { CellChange, RowChange, TableGrid, TableRef, TableValue } from '../../../shared/grid';
-import { decodeTsv, encodeTsv } from './tsv';
+import { MAX_GRID_CHANGES, type CellChange, type RowChange, type TableGrid, type TableRef, type TableValue } from '../../../shared/grid';
+import { decodeTsv, encodeTsv, pastedValue } from './tsv';
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
@@ -49,6 +49,7 @@ export class ResultGridComponent implements OnChanges {
   readonly busy = signal(false);
   readonly unlocked = signal(false);
   readonly needsRefresh = signal(false);
+  readonly commitPreview = signal(false);
   readonly chosen = signal<DisplayRow[]>([]);
   readonly changeList = computed(() => [...this.draft().entries()]);
   readonly selection = emptySelection;
@@ -183,7 +184,8 @@ export class ResultGridComponent implements OnChanges {
     if (!api || !profile || !grid || this.busy() || this.executionBusy) return;
     this.api?.stopEditing();
     if (action === 'commit' && this.draft().size) {
-      this.status.set('Aplica o descarta los cambios de la grilla antes del COMMIT.');
+      if (this.unlocked()) this.showPreview(true);
+      else this.status.set('Desbloquea la edición para revisar y confirmar los cambios pendientes.');
       return;
     }
     const confirmed = action === 'commit' && this.production;
@@ -198,10 +200,7 @@ export class ResultGridComponent implements OnChanges {
         this.status.set((result.ok ? result.value.message : result.message) ?? `No se pudo completar ${name}.`);
         return;
       }
-      this.unlocked.set(false);
-      this.needsRefresh.set(true);
-      this.resetRows([]);
-      this.status.set(`${name} completado en ${this.profileLabel ?? 'la sesión actual'}. Pulsa Actualizar para volver a consultar.`);
+      this.resetAfterTransaction(`${name} completado en ${this.profileLabel ?? 'la sesión actual'}. Pulsa Actualizar para volver a consultar.`);
     } catch {
       this.status.set(`No se pudo comprobar el resultado de ${name}.`);
     } finally {
@@ -212,8 +211,8 @@ export class ResultGridComponent implements OnChanges {
   add(): void {
     const grid = this.grid();
     if (!grid || !this.unlocked() || this.busy() || this.executionBusy) return;
-    if (this.data().filter(row => row.fresh).length >= 100) {
-      this.status.set('Agrega hasta 100 filas por lote.');
+    if (this.data().filter(row => row.fresh).length >= MAX_GRID_CHANGES) {
+      this.status.set(`Agrega hasta ${MAX_GRID_CHANGES} filas por lote.`);
       return;
     }
     const row = this.newRow(grid);
@@ -237,7 +236,7 @@ export class ResultGridComponent implements OnChanges {
       if (row.fresh) pending.delete(row.id);
       else pending.set(row.id, { action: 'delete', row: row.id });
     }
-    if (pending.size > 100) { this.status.set('El lote admite hasta 100 filas.'); return; }
+    if (pending.size > MAX_GRID_CHANGES) { this.status.set(`El lote admite hasta ${MAX_GRID_CHANGES} filas.`); return; }
     this.data.update(rows => rows.filter(row => !row.fresh || !selection.some(selected => selected.id === row.id)));
     this.draft.set(pending);
     this.api?.deselectAll();
@@ -250,26 +249,41 @@ export class ResultGridComponent implements OnChanges {
     this.status.set('');
   }
 
-  showPreview(): void {
+  showPreview(commit = false): void {
     this.api?.stopEditing();
-    if (this.draft().size && this.unlocked() && !this.busy() && !this.executionBusy) this.dialog().nativeElement.showModal();
+    if (this.draft().size && this.unlocked() && !this.busy() && !this.executionBusy) {
+      this.commitPreview.set(commit);
+      this.dialog().nativeElement.showModal();
+    }
   }
 
   async apply(): Promise<void> {
     const api = window.sqlStudio?.grid;
     const grid = this.grid();
     if (!api || !grid || !this.unlocked() || this.busy() || this.executionBusy || !this.draft().size) return;
+    const commit = this.commitPreview();
+    const changes = [...this.draft().values()];
     this.dialog().nativeElement.close();
     this.busy.set(true);
     this.status.set('');
     let applied = 0;
     try {
-      const result = await api.apply(grid.id, [...this.draft().values()], true);
+      if (commit) {
+        const result = await api.applyAndCommit(grid.id, changes, true);
+        if (!result.ok) { this.status.set(result.message); return; }
+        const { applied, commitError } = result.value;
+        this.resetAfterTransaction(commitError
+          ? `Se ejecutó el lote. No se pudo confirmar el resultado del COMMIT. ${commitError} Verifica el resultado antes de pegar de nuevo.`
+          : `${applied} ${applied === 1 ? 'cambio aplicado y confirmado' : 'cambios aplicados y confirmados'}. Pulsa Actualizar para volver a consultar.`);
+        return;
+      }
+      const result = await api.apply(grid.id, changes, true);
       if (!result.ok) { this.status.set(result.message); return; }
       applied = result.value;
       this.resetRows([]);
     } catch {
-      this.status.set('No se pudo comprobar el resultado del lote. Revisa la transacción.');
+      if (commit) this.resetAfterTransaction('No se pudo comprobar el resultado del COMMIT. Verifica la transacción antes de pegar de nuevo.');
+      else this.status.set('No se pudo comprobar el resultado del lote. Revisa la transacción.');
     } finally {
       this.busy.set(false);
     }
@@ -278,6 +292,13 @@ export class ResultGridComponent implements OnChanges {
       const refreshError = this.status();
       this.status.set(`${applied === 1 ? '1 cambio aplicado' : `${applied} cambios aplicados`}. Usa COMMIT o ROLLBACK en la sesión de esta tabla.${refreshError ? ' ' + refreshError : ''}`);
     }
+  }
+
+  private resetAfterTransaction(message: string): void {
+    this.unlocked.set(false);
+    this.needsRefresh.set(true);
+    this.resetRows([]);
+    this.status.set(message);
   }
 
   showExport(): void {
@@ -378,8 +399,8 @@ export class ResultGridComponent implements OnChanges {
       this.status.set('Selecciona una sola fila para indicar dónde empieza el bloque.');
       return;
     }
-    const destination = !fromKeyboard && selected.length === 1 && selected[0].id !== focusedPoint?.row
-      ? { row: selected[0].id, column: this.anchor?.row === selected[0].id ? this.anchor.column : `field-${columns[0]}` }
+    const destination = !fromKeyboard && selected.length === 1
+      ? { row: selected[0].id, column: `field-${columns[0]}` }
       : focusedPoint ?? this.anchor;
     const firstRow = rows.findIndex(row => row.id === destination?.row);
     const offset = columns.indexOf(columnIndex(destination?.column ?? ''));
@@ -399,29 +420,32 @@ export class ResultGridComponent implements OnChanges {
         this.status.set(`Excel trae ${width} columnas y desde esa celda caben ${available}. Elige otra celda o copia menos columnas.`);
         return;
       }
-      const targets = rows.slice(firstRow, firstRow + values.length);
-      const start = targets[0];
-      const additions: DisplayRow[] = [];
+      const start = rows[firstRow];
+      let targets = rows.slice(firstRow);
       if (start.fresh) {
         const existing = targets.findIndex(row => !row.fresh);
         if (existing >= 0) targets.splice(existing);
-        const missing = values.length - targets.length;
-        if (source.filter(row => row.fresh).length + missing > 100) {
-          this.status.set('El lote admite hasta 100 filas. Copia un bloque más pequeño.');
-          return;
-        }
-        for (let i = 0; i < missing; i++) additions.push(this.newRow(grid));
-      } else if (targets.length < values.length || targets.some(row => row.fresh)) {
-        this.status.set('El bloque supera las filas disponibles. Para insertar registros, usa Agregar fila y pega en la fila nueva.');
+      } else {
+        targets = targets.filter(row => !row.fresh);
+      }
+      targets = targets.slice(0, values.length);
+      const missing = values.length - targets.length;
+      if (missing && !start.fresh && grid.truncated) {
+        this.status.set('La consulta tiene filas sin mostrar. Acota la consulta para pegar todo el bloque o usa Agregar fila para insertar por separado.');
         return;
       }
+      if (source.filter(row => row.fresh).length + missing > MAX_GRID_CHANGES) {
+        this.status.set(`El lote admite hasta ${MAX_GRID_CHANGES} filas. Copia un bloque más pequeño.`);
+        return;
+      }
+      const additions = Array.from({ length: missing }, () => this.newRow(grid));
       const protectedColumns = new Set<string>();
       const edits: GridEdit[] = [];
       const destinationRows = [...targets, ...additions];
       values.forEach((row, y) => row.forEach((value, x) => {
         const column = columns[offset + x];
         const target = destinationRows[y];
-        if (this.canEdit(target, column)) edits.push({ row: target, column, value: value === '' ? null : value });
+        if (this.canEdit(target, column)) edits.push({ row: target, column, value: pastedValue(value, grid.columns[column].type) });
         else protectedColumns.add(grid.columns[column].name);
       }));
       const omitted = [...protectedColumns];
@@ -432,7 +456,11 @@ export class ResultGridComponent implements OnChanges {
       if (!edits.length) {
         this.status.set(`El bloque no contiene celdas editables en el destino.${protectedMessage}`);
       } else if (this.stage(edits, extraRows, targets.at(-1)?.id)) {
-        this.status.set(`Pegado en ${usedRows.size} ${usedRows.size === 1 ? 'fila' : 'filas'}. Revisa la vista previa antes de aplicar.${protectedMessage}`);
+        const staged = destinationRows.filter(row => usedRows.has(row.id) && this.draft().has(row.id));
+        const inserts = staged.filter(row => row.fresh).length;
+        const updates = staged.length - inserts;
+        const summary = staged.length ? ` ${updates} para actualizar y ${inserts} para agregar. Revisa la vista previa antes de aplicar.` : ' Los valores coinciden con los de la grilla.';
+        this.status.set(`Pegado en ${usedRows.size} ${usedRows.size === 1 ? 'fila' : 'filas'}.${summary}${protectedMessage}`);
       }
     } catch (error) {
       this.status.set(error instanceof Error ? error.message : 'No se pudo pegar el bloque.');
@@ -488,7 +516,7 @@ export class ResultGridComponent implements OnChanges {
       values[edit.column] = edit.value;
       data.set(row.id, { ...row, values });
     }
-    if (next.size > 100) { this.status.set('El lote admite hasta 100 filas.'); return false; }
+    if (next.size > MAX_GRID_CHANGES) { this.status.set(`El lote admite hasta ${MAX_GRID_CHANGES} filas.`); return false; }
     this.draft.set(next);
     this.data.set([...data.values()]);
     this.api?.refreshCells({ force: true });

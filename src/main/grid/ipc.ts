@@ -1,5 +1,5 @@
 import { clipboard, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
-import { GRID_CHANNELS, type CellChange, type RowChange, type TableRef } from '../../shared/grid';
+import { GRID_CHANNELS, MAX_GRID_CHANGES, type CellChange, type RowChange, type TableRef } from '../../shared/grid';
 import { ConnectionError, readFlag, readId } from '../connections/validation';
 import { createIpcHandler } from '../ipc';
 import type { TableEditor } from './table-editor';
@@ -14,6 +14,8 @@ export function registerGridIpc(
   handle(GRID_CHANNELS.open, 2, (_window, [profile, table]) => editor.open(readId(profile), ref(table)));
   handle(GRID_CHANNELS.refresh, 1, (_window, [grid]) => editor.refresh(readId(grid)));
   handle(GRID_CHANNELS.apply, 3, (_window, [grid, changes, confirmed]) => editor.apply(readId(grid), batch(changes), readFlag(confirmed)));
+  handle(GRID_CHANNELS.applyAndCommit, 3, (_window, [grid, changes, confirmed]) =>
+    editor.applyAndCommit(readId(grid), batch(changes), readFlag(confirmed)));
   handle(GRID_CHANNELS.readClipboard, 0, async () => clipboardText(await clipboard.readText()));
   handle(GRID_CHANNELS.writeClipboard, 1, (_window, [text]) => clipboard.writeText(clipboardText(text)));
 }
@@ -31,7 +33,9 @@ function identifier(value: unknown): string {
 }
 
 function batch(input: unknown): RowChange[] {
-  if (!Array.isArray(input) || !input.length || input.length > 100) throw new ConnectionError('Envía entre 1 y 100 cambios por lote.');
+  if (!Array.isArray(input) || !input.length || input.length > MAX_GRID_CHANGES) {
+    throw new ConnectionError(`Envía entre 1 y ${MAX_GRID_CHANGES} cambios por lote.`);
+  }
   let bytes = 0;
   function cells(input: unknown): CellChange[] {
     if (!Array.isArray(input) || !input.length || input.length > 1000) {
