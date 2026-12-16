@@ -1,5 +1,8 @@
 import type { SqlSource } from '../../shared/execution';
+import { oracleSqlTokens } from '../../shared/oracle-sql';
 import { ConnectionError } from '../connections/validation';
+
+export { oracleSqlTokens } from '../../shared/oracle-sql';
 
 export interface Statement {
   text: string;
@@ -27,9 +30,6 @@ export function parseSource(source: SqlSource): Statement[] {
     ?? script.find(statement => statement.start >= source.cursor) ?? script.at(-1);
   return current ? [current] : [];
 }
-
-// Match opaque regions first. The fallback alternatives let us report an unclosed literal or comment.
-export const oracleSqlTokens = /--[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|(?:n?q)'(?:\[[\s\S]*?(?:\]'|$)|\{[\s\S]*?(?:\}'|$)|\([\s\S]*?(?:\)'|$)|<[\s\S]*?(?:>'|$)|([^\s])[\s\S]*?(?:\1'|$))|n?'(?:''|[^'])*?(?:'(?!')|$)|"(?:""|[^"])*?(?:"(?!")|$)|:[\w$#]+|[a-z_][\w$#]*|[0-9]+|[;\/]|[^\s]/gi;
 
 export function splitScript(text: string, firstLine = 1, stopAt?: number, limit?: number): Statement[] {
   const statements: Statement[] = [];

@@ -13,6 +13,9 @@ export function registerGridIpc(
   const handle = createIpcHandler(authorize);
   handle(GRID_CHANNELS.open, 2, (_window, [profile, table]) => editor.open(readId(profile), ref(table)));
   handle(GRID_CHANNELS.refresh, 1, (_window, [grid]) => editor.refresh(readId(grid)));
+  handle(GRID_CHANNELS.expand, 2, (_window, [grid, confirmed]) => editor.expand(readId(grid), readFlag(confirmed)));
+  handle(GRID_CHANNELS.more, 1, (_window, [grid]) => editor.more(readId(grid)));
+  handle(GRID_CHANNELS.closeResults, 1, (_window, [grid]) => editor.closeResults(readId(grid)));
   handle(GRID_CHANNELS.apply, 3, (_window, [grid, changes, confirmed]) => editor.apply(readId(grid), batch(changes), readFlag(confirmed)));
   handle(GRID_CHANNELS.applyAndCommit, 3, (_window, [grid, changes, confirmed]) =>
     editor.applyAndCommit(readId(grid), batch(changes), readFlag(confirmed)));

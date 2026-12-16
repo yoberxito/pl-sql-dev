@@ -10,6 +10,8 @@ export function registerExecutionIpc(engine: SqlEngine, authorize: (event: IpcMa
   handle(EXECUTION_CHANNELS.run, 6, (_window, [profile, job, source, binds, confirmed, options]) =>
     engine.run(readId(profile), readId(job), readSource(source), readBinds(binds), readFlag(confirmed), readOptions(options)));
   handle(EXECUTION_CHANNELS.cancel, 1, (_window, [job]) => engine.cancel(readId(job)));
+  handle(EXECUTION_CHANNELS.more, 1, (_window, [cursor]) => engine.more(readId(cursor)));
+  handle(EXECUTION_CHANNELS.closeResults, 1, (_window, [cursor]) => engine.closeResults(readId(cursor)));
   handle(EXECUTION_CHANNELS.transaction, 3, (_window, [profile, action, confirmed]) => {
     if (action !== 'commit' && action !== 'rollback') throw new ConnectionError('Acción de transacción inválida.');
     return engine.transaction(readId(profile), action, readFlag(confirmed));

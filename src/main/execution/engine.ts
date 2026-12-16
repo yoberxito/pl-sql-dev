@@ -1,5 +1,6 @@
 import { EventEmitter, once } from 'node:events';
 import { performance } from 'node:perf_hooks';
+import { randomUUID } from 'node:crypto';
 import type {
   ExecutionOptions, ExecutionPlan, ExecutionResult, SqlBind, SqlCell, SqlSource, StatementResult,
 } from '../../shared/execution';
@@ -12,6 +13,7 @@ import { lockedSelectTable, simpleSelectTable } from '../grid/table-ref';
 import { parseSource, type Statement } from './script';
 import type { QueryLibrary } from '../tools/library';
 import { captureOutput } from '../tools/output';
+import { ResultCursor } from '../result-cursor';
 
 export interface ExecutionConstants {
   OUT_FORMAT_ARRAY: number;
@@ -41,6 +43,7 @@ const productionRead = new Set(['SELECT', 'SAVEPOINT', 'ROLLBACK', 'EXPLAIN']);
 export class SqlEngine {
   private readonly jobs = new Map<string, Job>();
   private readonly profiles = new Set<string>();
+  private readonly results = new Map<string, { profile: string; session: OracleSession; cursor: ResultCursor<SqlCell[]> }>();
 
   constructor(
     private readonly sessions: Pick<ConnectionManager, 'withSession'> & Partial<Pick<ConnectionManager, 'isProduction'>>,
@@ -77,6 +80,11 @@ export class SqlEngine {
     this.profiles.add(profileId);
     try {
       const result = await this.sessions.withSession<ExecutionResult>(profileId, async session => {
+        for (const [id, entry] of this.results) {
+          if (entry.profile !== profileId) continue;
+          this.results.delete(id);
+          if (entry.session === session) await entry.cursor.close();
+        }
         const work = () => this.execute(profileId, session, parsed, provided, job);
         if (!options.captureOutput || job.cancelled) return work();
         const captured = await captureOutput(session, this.constants, work);
@@ -116,6 +124,41 @@ export class SqlEngine {
 
   async cancelAll(): Promise<void> {
     await Promise.allSettled([...this.jobs.keys()].map(id => this.cancel(id)));
+  }
+
+  async more(id: string) {
+    const result = this.results.get(id);
+    if (!result) throw new ConnectionError('La consulta ya no tiene un cursor activo. Vuelve a ejecutarla.');
+    try {
+      return await this.sessions.withSession(result.profile, async session => {
+        if (session !== result.session || this.results.get(id) !== result) {
+          throw new ConnectionError('La sesión de la consulta cambió. Vuelve a ejecutarla.');
+        }
+        try {
+          const page = await result.cursor.read(100, 600_000);
+          if (!page.more) {
+            this.results.delete(id);
+            await result.cursor.close();
+          }
+          return page;
+        } catch (error) {
+          await result.cursor.close();
+          throw error;
+        }
+      });
+    } catch (error) {
+      this.results.delete(id);
+      throw error;
+    }
+  }
+
+  async closeResults(id: string): Promise<void> {
+    const result = this.results.get(id);
+    if (!result) return;
+    this.results.delete(id);
+    await this.sessions.withSession(result.profile, async session => {
+      if (session === result.session) await result.cursor.close();
+    }).catch(() => undefined);
   }
 
   transaction(profileId: string, action: 'commit' | 'rollback', confirmed = false): Promise<StatementResult> {
@@ -164,7 +207,8 @@ export class SqlEngine {
           results.push({ ...info, elapsedMs: elapsed(time), status: 'cancelled' });
           break;
         }
-        const preview = await this.fetchStatement(session, statement, binds, job, budget, maxRows);
+        const streamProfile = script.length === 1 && statement.verb === 'SELECT' ? profileId : undefined;
+        const preview = await this.fetchStatement(session, statement, binds, job, budget, maxRows, streamProfile);
         if (job.cancelled) {
           results.push({ ...info, elapsedMs: elapsed(time), status: 'cancelled' });
           break;
@@ -205,13 +249,33 @@ export class SqlEngine {
 
   private async fetchStatement(
     session: OracleSession, statement: Statement, binds: OracleBinds, job: Job, budget: PreviewBudget, maxRows: number,
-  ) {
+    streamProfile?: string,
+  ): Promise<Pick<StatementResult, 'columns' | 'rows' | 'rowsAffected' | 'truncated' | 'outBinds' | 'cursorId' | 'message'>> {
     const result = await this.call(session, job, () => session.execute<unknown[]>(statement.text, binds, {
       autoCommit: false, outFormat: this.constants.OUT_FORMAT_ARRAY, maxRows,
       resultSet: true, fetchArraySize: batchSize, prefetchRows: 0,
     }));
     const cursor = result.resultSet;
     const message = result.warning ? oracleMessage(result.warning) : undefined;
+    if (cursor && streamProfile && result.metaData && !result.implicitResults?.length) {
+      const reader = new ResultCursor(cursor, async rows => (await summarize({ metaData: result.metaData, rows },
+        { rows: rows.length, characters: Infinity }, rows.length)).rows ?? []);
+      let cursorId: string | undefined;
+      try {
+        const page = await this.call(session, job, () => reader.read(maxRows - 1, budget.characters, () => job.cancelled));
+        if (page.more) {
+          if (this.results.size >= 8) {
+            const oldest = this.results.keys().next().value;
+            if (oldest) void this.closeResults(oldest);
+          }
+          cursorId = randomUUID();
+          this.results.set(cursorId, { profile: streamProfile, session, cursor: reader });
+        }
+        return { rows: page.rows, columns: result.metaData.map(column => column.name), truncated: page.more, cursorId, message };
+      } finally {
+        if (!cursorId) await closeResultSets(result);
+      }
+    }
     try {
       if (!cursor) {
         return { ...await summarize(result, budget, maxRows - 1), message };

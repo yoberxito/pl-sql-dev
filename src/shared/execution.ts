@@ -6,6 +6,8 @@ export const EXECUTION_CHANNELS = {
   preview: 'execution:preview',
   run: 'execution:run',
   cancel: 'execution:cancel',
+  more: 'execution:more',
+  closeResults: 'execution:close-results',
   transaction: 'execution:transaction',
 } as const;
 
@@ -33,6 +35,8 @@ export interface SqlBind {
 
 export type SqlCell = string | number | boolean | null;
 
+export interface ResultPage<T> { rows: T[]; more: boolean; limited?: boolean }
+
 export interface StatementResult {
   line: number;
   verb: string;
@@ -45,6 +49,7 @@ export interface StatementResult {
   readOnlyReason?: string;
   rows?: SqlCell[][];
   truncated?: boolean;
+  cursorId?: string;
   outBinds?: Record<string, SqlCell | SqlCell[]>;
   message?: string;
   implicitCommit?: boolean;
@@ -67,5 +72,7 @@ export interface ExecutionApi {
   preview(source: SqlSource, profile?: string): Promise<ConnectionResult<ExecutionPlan>>;
   run(profile: string, job: string, source: SqlSource, binds: SqlBind[], confirmDdl: boolean, options?: ExecutionOptions): Promise<ConnectionResult<ExecutionResult>>;
   cancel(job: string): Promise<ConnectionResult<boolean>>;
+  more(cursor: string): Promise<ConnectionResult<ResultPage<SqlCell[]>>>;
+  closeResults(cursor: string): Promise<ConnectionResult<void>>;
   transaction(profile: string, action: 'commit' | 'rollback', confirmed?: boolean): Promise<ConnectionResult<StatementResult>>;
 }

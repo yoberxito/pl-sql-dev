@@ -30,6 +30,22 @@
   }
   <button type="button" [disabled]="!data().length" (click)="copy()">Copiar</button>
   <button type="button" [disabled]="!definitions().length || needsRefresh() || busy()" (click)="showExport()">Exportar…</button>
+  @if (definitions().length) {
+    <label class="grid-page-size">Filas por página
+      <select [ngModel]="pageSize()" (ngModelChange)="setPageSize($event)">
+        @for (size of pageSizes; track size) {
+          <option [ngValue]="size">{{ size }}</option>
+        }
+        <option [ngValue]="null">Todas</option>
+      </select>
+    </label>
+    @if (pageSize() === null) {
+      <span class="identity">{{ grid()?.rows?.length ?? statement?.rows?.length ?? 0 }} filas cargadas</span>
+      @if (moreRows() && (grid() || statement?.cursorId) && !loadStopped() && !needsRefresh()) {
+        <button type="button" [disabled]="busy() || executionBusy" (click)="loadMore()">Cargar más</button>
+      }
+    }
+  }
 </div>
 
 @if (busy() || status()) {
@@ -39,14 +55,14 @@
 @if (definitions().length) {
   <ag-grid-angular class="result-grid" aria-label="Resultados tabulares"
     [theme]="theme === 'dark' ? darkTheme : themeQuartz" [rowData]="data()" [columnDefs]="definitions()"
-    [getRowId]="getRowId" [rowSelection]="selection" [pagination]="true" [paginationPageSize]="20"
-    [paginationPageSizeSelector]="[10, 20, 50, 100]" [readOnlyEdit]="true"
+    [getRowId]="getRowId" [rowSelection]="selection" [pagination]="pageSize() !== null" [paginationPageSize]="pageSize() ?? 20"
+    [paginationPageSizeSelector]="false" [readOnlyEdit]="true"
     (gridReady)="onReady($event)" (cellClicked)="clickCell($event)" (cellEditRequest)="edit($event)"
-    (selectionChanged)="selectionChanged()" (keydown)="pasteFromRowSelection($event)" />
+    (selectionChanged)="selectionChanged()" (bodyScrollEnd)="onScrollEnd()" (keydown)="pasteFromRowSelection($event)" />
 }
 
-@if (grid()?.truncated || (!grid() && statement?.truncated)) {
-  <p class="grid-status">Vista previa limitada. La paginación recorre las filas cargadas.</p>
+@if (moreRows() && (pageSize() !== null || loadStopped() || (!grid() && !statement?.cursorId))) {
+  <p class="grid-status">Vista previa limitada. Se cargaron {{ grid()?.rows?.length ?? statement?.rows?.length ?? 0 }} filas del resultado.</p>
 }
 
 <dialog #preview aria-labelledby="grid-preview-title">

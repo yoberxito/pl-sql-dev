@@ -25,6 +25,9 @@ const desktop: DesktopApi = {
   grid: {
     open: (profile, table) => ipcRenderer.invoke(GRID_CHANNELS.open, profile, table),
     refresh: id => ipcRenderer.invoke(GRID_CHANNELS.refresh, id),
+    expand: (id, confirmed = false) => ipcRenderer.invoke(GRID_CHANNELS.expand, id, confirmed),
+    more: id => ipcRenderer.invoke(GRID_CHANNELS.more, id),
+    closeResults: id => ipcRenderer.invoke(GRID_CHANNELS.closeResults, id),
     apply: (id, changes, confirmed) => ipcRenderer.invoke(GRID_CHANNELS.apply, id, changes, confirmed),
     applyAndCommit: (id, changes, confirmed) => ipcRenderer.invoke(GRID_CHANNELS.applyAndCommit, id, changes, confirmed),
     readClipboard: () => ipcRenderer.invoke(GRID_CHANNELS.readClipboard),
@@ -50,6 +53,8 @@ const desktop: DesktopApi = {
     run: (profile, job, source, binds, confirmed, options = { captureOutput: false, recordHistory: true }) =>
       ipcRenderer.invoke(EXECUTION_CHANNELS.run, profile, job, source, binds, confirmed, options),
     cancel: job => ipcRenderer.invoke(EXECUTION_CHANNELS.cancel, job),
+    more: cursor => ipcRenderer.invoke(EXECUTION_CHANNELS.more, cursor),
+    closeResults: cursor => ipcRenderer.invoke(EXECUTION_CHANNELS.closeResults, cursor),
     transaction: (profile, action, confirmed = false) => ipcRenderer.invoke(EXECUTION_CHANNELS.transaction, profile, action, confirmed),
   },
   editor: {

@@ -1,10 +1,14 @@
 import type { ConnectionResult } from './connections';
+import type { ResultPage } from './execution';
 
 export const MAX_GRID_CHANGES = 200;
 
 export const GRID_CHANNELS = {
   open: 'grid:open',
   refresh: 'grid:refresh',
+  expand: 'grid:expand',
+  more: 'grid:more',
+  closeResults: 'grid:close-results',
   apply: 'grid:apply',
   applyAndCommit: 'grid:apply-and-commit',
   readClipboard: 'grid:read-clipboard',
@@ -36,6 +40,7 @@ export interface TableGrid {
   rows: TableRow[];
   identity: 'PK' | 'ROWID';
   truncated: boolean;
+  streaming?: boolean;
 }
 export interface CellChange { column: number; value: TableValue }
 export type RowChange =
@@ -46,6 +51,9 @@ export interface GridCommitResult { applied: number; commitError?: string }
 export interface GridApi {
   open(profile: string, table: TableRef): Promise<ConnectionResult<TableGrid>>;
   refresh(grid: string): Promise<ConnectionResult<TableGrid>>;
+  expand(grid: string, confirmed?: boolean): Promise<ConnectionResult<TableGrid>>;
+  more(grid: string): Promise<ConnectionResult<ResultPage<TableRow>>>;
+  closeResults(grid: string): Promise<ConnectionResult<void>>;
   apply(grid: string, changes: RowChange[], confirmed: boolean): Promise<ConnectionResult<number>>;
   applyAndCommit(grid: string, changes: RowChange[], confirmed: boolean): Promise<ConnectionResult<GridCommitResult>>;
   readClipboard(): Promise<ConnectionResult<string>>;

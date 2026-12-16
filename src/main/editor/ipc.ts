@@ -1,10 +1,11 @@
 import { dialog, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
-import { EDITOR_CHANNELS } from '../../shared/editor';
+import { extname } from 'node:path';
+import { EDITOR_CHANNELS, EDITOR_EXTENSIONS } from '../../shared/editor';
 import { ConnectionError } from '../connections/validation';
 import { createIpcHandler } from '../ipc';
 import type { SqlFiles } from './files';
 
-const filters = [{ name: 'Consultas SQL', extensions: ['sql'] }];
+const filters = [{ name: 'SQL y paquetes PL/SQL', extensions: [...EDITOR_EXTENSIONS] }];
 
 export function registerEditorIpc(
   files: SqlFiles,
@@ -19,10 +20,12 @@ export function registerEditorIpc(
   handle(EDITOR_CHANNELS.save, 2, (_window, [file, text]) => files.save(file, text));
   handle(EDITOR_CHANNELS.saveAs, 2, async (window, [name, text]) => {
     if (typeof name !== 'string' || name.length > 255 || /[<>:"/\\|?*\x00-\x1f]/.test(name)
-      || !/\.sql$/i.test(name) || typeof text !== 'string') {
-      throw new ConnectionError('Nombre de archivo SQL inválido.');
+      || !EDITOR_EXTENSIONS.some(extension => `.${extension}` === extname(name).toLowerCase()) || typeof text !== 'string') {
+      throw new ConnectionError('El archivo debe tener un nombre válido con extensión .sql o .pck.');
     }
-    const choice = await picker.showSaveDialog(window, { defaultPath: name, filters });
+    const extension = extname(name).slice(1).toLowerCase();
+    const preferred = extension === 'pck' ? 'Paquete PL/SQL' : 'Consultas SQL';
+    const choice = await picker.showSaveDialog(window, { defaultPath: name, filters: [{ name: preferred, extensions: [extension] }, ...filters] });
     return choice.canceled || !choice.filePath ? null : files.saveAs(choice.filePath, text);
   });
   handle(EDITOR_CHANNELS.recover, 0, () => files.recover());

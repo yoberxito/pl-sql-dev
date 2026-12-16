@@ -42,7 +42,7 @@ export function executionFixture() {
       if (/^SELECT\s/i.test(sql)) {
         const bind = binds.VAL;
         const value = bind && typeof bind === 'object' ? bind.val : bind;
-        const rows = /MANY/i.test(sql) ? Array.from({ length: options.maxRows }, (_, index) => [index]) : [[
+        const rows = /MANY/i.test(sql) ? Array.from({ length: 1000 }, (_, index) => [index]) : [[
           /PENDING/i.test(sql) ? pending : /COMMITTED/i.test(sql) ? committed : value ?? 1,
         ]];
         const metaData = [{ name: 'VALUE' }];
@@ -73,6 +73,9 @@ export async function verifyExecution(window: BrowserWindow): Promise<void> {
   await window.webContents.executeJavaScript(`(${openExecutionTab.toString()})()`);
   await window.webContents.insertText('select :val from dual;');
   await window.webContents.executeJavaScript(`(${verifyExecutionUi.toString()})()`);
+  await window.webContents.executeJavaScript(`(${openExecutionTab.toString()})()`);
+  await window.webContents.insertText('select many from dual;');
+  await window.webContents.executeJavaScript(`(${verifyContinuousResults.toString()})()`);
   console.log('OK: delimitadores Oracle, binds, resultados, autocommit, DDL, sesiones, cancelación y controles SQL');
 }
 
@@ -163,7 +166,17 @@ async function verifyExecutionIpc(): Promise<void> {
     throw new Error('El script siguió después del error o se perdió el mensaje');
   }
   const limited = (await run('SELECT many FROM dual')).statements[0];
-  if (!limited.truncated || limited.rows?.length !== 200) throw new Error('Se perdió el límite de filas');
+  if (!limited.truncated || limited.rows?.length !== 200 || !limited.cursorId) throw new Error('Falta la vista previa inicial o su cursor');
+  const values = [...limited.rows];
+  let more = true;
+  while (more && values.length < 1000) {
+    const page = await sql.execution.more(limited.cursorId);
+    if (!page.ok || page.value.rows.length > 100) throw new Error('No se recuperó el siguiente lote');
+    values.push(...page.value.rows);
+    more = page.value.more;
+  }
+  if (more || values.length !== 1000 || values.some((row, index) => row[0] !== index)
+    || (await sql.execution.more(limited.cursorId)).ok) throw new Error('El cursor perdió filas o siguió abierto al terminar');
   const bound = await sql.execution.run(first.id, crypto.randomUUID(), source('SELECT :val FROM dual;\nBEGIN :answer := 42; END;'),
     [{ name: 'VAL', type: 'number', direction: 'in', value: 71 }, { name: 'ANSWER', type: 'number', direction: 'out' }], false);
   if (!bound.ok || bound.value.statements[0].rows?.[0]?.[0] !== 71 || bound.value.statements[1].outBinds?.ANSWER !== 42) {
@@ -221,4 +234,32 @@ async function verifyExecutionUi(): Promise<void> {
   document.querySelector<HTMLButtonElement>('[aria-label="Rollback"]')?.click();
   await waitFor(() => document.querySelector('.statement-summary')?.textContent?.includes('Correcta'),
     'El control ROLLBACK no informó el resultado');
+}
+
+async function verifyContinuousResults(): Promise<void> {
+  const waitFor = async <T>(check: () => T | null | undefined | false, message: string): Promise<T> => {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const value = check();
+      if (value) return value;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error(message);
+  };
+  (await waitFor(() => document.querySelector<HTMLButtonElement>('.toolbar button.run'), 'Falta Ejecutar')).click();
+  const selector = await waitFor(() => document.querySelector<HTMLSelectElement>('.grid-page-size select'), 'Falta el selector de filas');
+  const all = [...selector.options].find(option => option.textContent?.trim() === 'Todas');
+  if (!all) throw new Error('Falta Todas');
+  selector.value = all.value;
+  selector.dispatchEvent(new Event('change', { bubbles: true }));
+  const viewport = await waitFor(() => document.querySelector<HTMLElement>('.result-grid .ag-body-viewport'), 'Falta la grilla');
+  const loaded = (count: number) => document.querySelector('.grid-tools')?.textContent?.includes(`${count} filas cargadas`);
+  await waitFor(() => loaded(300), 'Todas no pidió el primer lote adicional');
+  for (let count = 400; count <= 1000; count += 100) {
+    const height = viewport.scrollHeight;
+    viewport.scrollTop = viewport.scrollHeight;
+    await waitFor(() => loaded(count) && viewport.scrollHeight > height, `El desplazamiento no cargó ${count} filas`);
+  }
+  viewport.scrollTop = viewport.scrollHeight;
+  await waitFor(() => viewport.querySelector('.ag-row[row-index="999"] .ag-cell[col-id="field-0"]')?.textContent === '999',
+    'No se mostró la última fila de Oracle');
 }

@@ -5,7 +5,7 @@ import {
   renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
-import type { EditorDraft, SqlFile, TabDraft } from '../../shared/editor';
+import { EDITOR_EXTENSIONS, type EditorDraft, type SqlFile, type TabDraft } from '../../shared/editor';
 import { ConnectionError } from '../connections/validation';
 
 const maxFileBytes = 2 * 1024 * 1024;
@@ -34,44 +34,39 @@ export class SqlFiles {
   }
 
   open(selected: string): { file: SqlFile; text: string } {
-    if (!sqlPath(selected)) throw new ConnectionError('Selecciona un archivo .sql.');
+    if (!sqlPath(selected)) throw new ConnectionError('Selecciona un archivo .sql o .pck.');
     const path = realpathSync(selected);
-    if (!sqlPath(path)) throw new ConnectionError('El archivo seleccionado debe apuntar a un archivo .sql.');
+    if (!sqlPath(path)) throw new ConnectionError('El archivo seleccionado debe apuntar a un archivo .sql o .pck.');
     const bytes = readSql(path);
-    let text: string;
-    try {
-      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    } catch {
-      throw new ConnectionError('El archivo SQL debe estar codificado en UTF-8.');
-    }
+    const { text } = decodeSource(bytes, extname(path).toLowerCase() === '.pck');
     return { file: this.approve(path, bytes), text };
   }
 
   save(reference: unknown, value: unknown): SqlFile {
     const { id, revision } = this.readFileRef(reference);
     const path = this.permissions.get(id)!;
-    const bytes = toSqlBytes(value);
     if (realpathSync(path) !== path) throw new ConnectionError('La ubicación cambió. Usa Guardar como.');
     const previous = readSql(path);
     if (digest(previous) !== revision) {
       throw new ConnectionError('El archivo cambió en disco. Cierra la pestaña y vuelve a abrirlo, o usa Guardar como.');
     }
 
-    const contents = withBom(bytes, previous);
+    const contents = extname(path).toLowerCase() === '.pck'
+      ? encodePackage(value, previous) : withBom(toSqlBytes(value), previous);
     writeAtomic(path, contents, statSync(path).mode & 0o777);
     return { id, name: basename(path), revision: digest(contents) };
   }
 
   saveAs(selected: string, value: unknown): SqlFile {
     let path = selected;
-    if (!sqlPath(path)) throw new ConnectionError('El archivo debe tener la extensión .sql.');
+    if (!sqlPath(path)) throw new ConnectionError('El archivo debe tener la extensión .sql o .pck.');
     try {
       path = realpathSync(path);
     } catch (error) {
       if (!notFound(error)) throw error;
       path = join(realpathSync(dirname(path)), basename(path));
     }
-    if (!sqlPath(path)) throw new ConnectionError('El destino debe ser un archivo .sql.');
+    if (!sqlPath(path)) throw new ConnectionError('El destino debe ser un archivo .sql o .pck.');
     const bytes = toSqlBytes(value);
     let mode = 0o600;
     try {
@@ -172,7 +167,7 @@ function positiveInteger(value: unknown): number {
 }
 
 function sqlPath(path: string): boolean {
-  return isAbsolute(path) && extname(path).toLowerCase() === '.sql';
+  return isAbsolute(path) && EDITOR_EXTENSIONS.some(extension => `.${extension}` === extname(path).toLowerCase());
 }
 
 function validId(value: unknown): value is string {
@@ -218,6 +213,47 @@ function toSqlBytes(input: unknown): Buffer {
 function withBom(content: Buffer, previous: Buffer): Buffer {
   const bom = Buffer.from([0xef, 0xbb, 0xbf]);
   return previous.subarray(0, 3).equals(bom) ? Buffer.concat([bom, content]) : content;
+}
+
+function decodeSource(bytes: Buffer, packageFile: boolean): { text: string; encoding: string } {
+  const bom = bytes.subarray(0, 2).toString('hex');
+  let encoding = packageFile && bom === 'fffe' ? 'utf-16le' : packageFile && bom === 'feff' ? 'utf-16be' : 'utf-8';
+  let text: string;
+  try {
+    text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  } catch {
+    if (!packageFile || encoding !== 'utf-8' || bytes.subarray(0, 3).toString('hex') === 'efbbbf') {
+      throw new ConnectionError('El archivo contiene texto con una codificación inválida.');
+    }
+    encoding = 'windows-1252';
+    text = new TextDecoder(encoding).decode(bytes);
+  }
+  if (text.includes('\0')) throw new ConnectionError('Selecciona un archivo de texto SQL o PL/SQL.');
+  return { text, encoding };
+}
+
+function encodePackage(value: unknown, previous: Buffer): Buffer {
+  if (typeof value !== 'string' || value.includes('\0') || value.length > maxFileBytes) {
+    throw new ConnectionError('El paquete debe ser texto y pesar hasta 2 MiB.');
+  }
+  const { encoding } = decodeSource(previous, true);
+  if (encoding === 'utf-8') return withBom(toSqlBytes(value), previous);
+  let bytes: Buffer;
+  if (encoding === 'windows-1252') {
+    const alphabet = new TextDecoder(encoding).decode(Uint8Array.from({ length: 256 }, (_, index) => index));
+    const codes = new Map([...alphabet].map((character, index) => [character, index]));
+    bytes = Buffer.alloc(value.length);
+    for (let index = 0; index < value.length; index++) {
+      const byte = codes.get(value[index]);
+      if (byte === undefined) throw new ConnectionError('El texto contiene caracteres fuera de Windows-1252. Guarda una copia en UTF-8 con Guardar como.');
+      bytes[index] = byte;
+    }
+  } else {
+    bytes = Buffer.from(value, 'utf16le');
+    if (encoding === 'utf-16be') bytes.swap16();
+  }
+  if (bytes.length > maxFileBytes) throw new ConnectionError('El paquete supera los 2 MiB.');
+  return encoding === 'windows-1252' ? bytes : Buffer.concat([previous.subarray(0, 2), bytes]);
 }
 
 function writeAtomic(path: string, data: string | Buffer, mode = 0o600): void {

@@ -47,6 +47,17 @@ export function createGridFixture(owner: string) {
       if (sql.startsWith("SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA')")) return data([[owner]]);
       if (/^SAVEPOINT SS[GI]_/.test(sql)) { saved = rows.map(row => [...row]); return {}; }
       if (/^ROLLBACK TO SAVEPOINT SS[GI]_/.test(sql)) { rows = saved; return {}; }
+      if (sql.includes(`FROM ${unkeyed} c WHERE`) && sql.includes('c.ID >= 1')) {
+        assert.ok(sql.endsWith('FOR UPDATE'));
+        const count = options.maxRows || 500;
+        const records = Array.from({ length: count }, (_, index) =>
+          [String(index + 1), 'ROWID test', null, null, null, null, 'ROWID TEST', `${rowId}${index}`]);
+        let offset = 0;
+        return { resultSet: {
+          async getRows(size) { return records.slice(offset, offset += size) as Row[]; },
+          async close() {},
+        } };
+      }
       if (sql.includes(`FROM ${unkeyed} WHERE ROWNUM`) || sql.includes(`FROM ${unkeyed} c WHERE ROWNUM`)) {
         return data([['1', 'ROWID test', null, null, null, null, 'ROWID TEST', rowId]]);
       }
@@ -266,6 +277,25 @@ async function verifyLockedIpc(): Promise<void> {
   const profiles = await api.connections.list();
   const profile = profiles.ok && profiles.value.find(item => item.connected);
   if (!profile) throw new Error('Falta el perfil FOR UPDATE');
+  const insertTarget = await api.execution.run(profile.id, crypto.randomUUID(),
+    { text: 'SELECT * FROM no_key c WHERE c.ID >= 1 FOR UPDATE', firstLine: 1, mode: 'selection', cursor: 0 }, [], false);
+  const initial = insertTarget.ok && insertTarget.value.statements[0]?.grid;
+  if (!initial || !initial.truncated || initial.rows.length !== 200 || (await api.grid.expand(initial.id)).ok) {
+    throw new Error('La vista previa FOR UPDATE perdió su límite o no exigió confirmación al ampliar');
+  }
+  const expanded = await api.grid.expand(initial.id, true);
+  if (!expanded.ok || !expanded.value.streaming || expanded.value.identity !== 'ROWID') throw new Error('Falta el cursor editable por ROWID');
+  const loaded = [...expanded.value.rows];
+  let more = true;
+  while (more && loaded.length < 500) {
+    const page = await api.grid.more(expanded.value.id);
+    if (!page.ok || page.value.rows.length > 100) throw new Error('No se recuperó el lote editable');
+    loaded.push(...page.value.rows);
+    more = page.value.more;
+  }
+  if (more || loaded.length !== 500 || loaded.some((row, index) => row.values[0] !== String(index + 1))) {
+    throw new Error('La consulta editable omitió o duplicó filas al ampliar');
+  }
   const rowidResult = await api.execution.run(profile.id, crypto.randomUUID(),
     { text: 'SELECT * FROM no_key c WHERE c.ID IN (1) FOR UPDATE', firstLine: 1, mode: 'selection', cursor: 0 }, [], false);
   const rowidGrid = rowidResult.ok && rowidResult.value.statements[0]?.grid;
@@ -349,6 +379,30 @@ async function verifyLockedGridUi(): Promise<void> {
       start.click();
       const mixed = ['9\tFila actualizada\t05/09/2016', ...Array.from({ length: 140 }, (_, index) => `${300 + index}\tFila ${index + 1}\t21/11/2016`)];
       await paste(mixed.join('\r\n'), '1 para actualizar y 140 para agregar', start);
+      const pageSize = document.querySelector<HTMLSelectElement>('.grid-page-size select');
+      const viewport = document.querySelector<HTMLElement>('.result-grid .ag-body-viewport');
+      if (!pageSize || !viewport) throw new Error('Falta el selector de filas por página o la zona de desplazamiento');
+      const choosePageSize = (label: string) => {
+        const option = [...pageSize.options].find(item => item.textContent?.trim() === label);
+        if (!option) throw new Error(`Falta la opción de paginación ${label}`);
+        pageSize.value = option.value;
+        pageSize.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      const pagerVisible = () => !!document.querySelector('.result-grid .ag-paging-panel:not(.ag-hidden)');
+      choosePageSize('Todas');
+      for (let wait = 0; wait < 120 && pagerVisible(); wait++) await new Promise(resolve => setTimeout(resolve, 25));
+      if (pagerVisible()) throw new Error('Todas mantuvo visible el paginador');
+      viewport.scrollTop = viewport.scrollHeight;
+      for (let wait = 0; wait < 120 && !viewport.querySelector('.ag-row[row-index="140"]'); wait++) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      const lastRow = viewport.querySelector('.ag-row[row-index="140"]');
+      if (cell(lastRow ?? undefined, 1)?.textContent !== 'Fila 140' || gridRows().length >= 141) {
+        throw new Error('Todas no permitió llegar a la última fila mediante desplazamiento virtual');
+      }
+      choosePageSize('20');
+      for (let wait = 0; wait < 120 && !pagerVisible(); wait++) await new Promise(resolve => setTimeout(resolve, 25));
+      if (!pagerVisible()) throw new Error('No volvió el paginador al elegir 20 filas');
       document.querySelector<HTMLButtonElement>('.toolbar [aria-label="Commit"]')?.click();
       for (let wait = 0; wait < 120 && !document.querySelector('dialog[open] .change-list > li'); wait++) {
         await new Promise(resolve => setTimeout(resolve, 25));

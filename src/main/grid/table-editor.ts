@@ -4,6 +4,7 @@ import type { ConnectionManager } from '../connections/connection-manager';
 import { closeResultSets, describeOracleError, oracleErrorCode, type OracleBinds, type OracleSession } from '../connections/oracle-driver';
 import { ConnectionError } from '../connections/validation';
 import { oracleMessage } from '../errors';
+import { ResultCursor } from '../result-cursor';
 import type { LockedSelect } from './table-ref';
 import * as metadata from './metadata';
 import { category, closeLob, isLob, lobLimit, previewLimit, projection, quoteIdentifier, readLob, valueBind, type GridConstants } from './values';
@@ -20,6 +21,7 @@ interface Snapshot {
   rowids: Map<string, string>;
   locked?: LockedRows;
   applied?: boolean;
+  cursor?: ResultCursor<TableRow>;
 }
 const maxRows = 200;
 const maxSnapshots = 8;
@@ -44,6 +46,7 @@ export class TableEditor {
       if (session !== snapshot.session || this.snapshots.get(id) !== snapshot) {
         throw new ConnectionError('La sesión o la tabla cambiaron. Vuelve a ejecutar la consulta.');
       }
+      await this.stop(snapshot);
       const refreshed = await this.load(snapshot.profile, session, locked.select.table, locked, undefined, snapshot.table);
       if (!refreshed) throw new ConnectionError('La tabla dejó de admitir edición. Vuelve a ejecutar la consulta.');
       this.snapshots.delete(id);
@@ -51,8 +54,60 @@ export class TableEditor {
     });
   }
 
+  expand(id: string, confirmed: boolean): Promise<TableGrid> {
+    const snapshot = this.snapshots.get(id);
+    if (!snapshot || snapshot.applied) throw new ConnectionError('Actualiza la grilla antes de recorrer el resultado completo.');
+    if (snapshot.locked && !confirmed) throw new ConnectionError('Confirma la carga completa de FOR UPDATE.');
+    return this.use(snapshot.profile, async session => {
+      if (session !== snapshot.session || this.snapshots.get(id) !== snapshot || snapshot.applied) {
+        throw new ConnectionError('La sesión o la tabla cambiaron. Vuelve a ejecutar la consulta.');
+      }
+      if (snapshot.cursor || !snapshot.grid.truncated) return snapshot.grid;
+      const expanded = await this.load(snapshot.profile, session, snapshot.locked?.select.table ?? snapshot.table,
+        snapshot.locked, undefined, snapshot.table, true);
+      if (!expanded) throw new ConnectionError('La consulta dejó de admitir carga continua.');
+      this.snapshots.delete(id);
+      return expanded;
+    });
+  }
+
+  more(id: string) {
+    const snapshot = this.snapshots.get(id);
+    if (!snapshot?.cursor) throw new ConnectionError('Actualiza la grilla para volver a cargar más filas.');
+    return this.use(snapshot.profile, async session => {
+      if (session !== snapshot.session || this.snapshots.get(id) !== snapshot || !snapshot.cursor) {
+        throw new ConnectionError('La sesión de la grilla cambió. Vuelve a ejecutar la consulta.');
+      }
+      try {
+        const page = await snapshot.cursor.read(100, 600_000);
+        snapshot.grid.rows.push(...page.rows);
+        snapshot.grid.truncated = page.more || !!page.limited;
+        if (!page.more) await this.stop(snapshot);
+        return page;
+      } catch (error) {
+        await this.stop(snapshot);
+        throw error;
+      }
+    });
+  }
+
+  async closeResults(id: string): Promise<void> {
+    const snapshot = this.snapshots.get(id);
+    if (!snapshot?.cursor) return;
+    await this.use(snapshot.profile, async session => {
+      if (session === snapshot.session) await this.stop(snapshot);
+    }).catch(() => undefined);
+  }
+
+  private async stop(snapshot: Snapshot): Promise<void> {
+    const cursor = snapshot.cursor;
+    snapshot.cursor = undefined;
+    snapshot.grid.streaming = false;
+    await cursor?.close();
+  }
+
   private async load(profile: string, session: OracleSession, ref: TableRef, locked?: LockedRows,
-    cancelled = () => false, expected?: TableInfo): Promise<TableGrid | undefined> {
+    cancelled = () => false, expected?: TableInfo, continuous = false): Promise<TableGrid | undefined> {
     const table = locked ? await this.resolveLockedTable(session, ref) : await this.table(session, ref);
     if (!table || cancelled()) return undefined;
     if (expected && (expected.objectId !== table.objectId || expected.lastDdl !== table.lastDdl)) {
@@ -90,48 +145,73 @@ export class TableEditor {
     const predicate = locked?.select.predicate;
     const alias = locked?.select.alias ?? (locked && ref.name !== table.name ? quoteIdentifier(ref.name) : undefined);
     const from = qualified(table) + (alias ? ` ${alias}` : '');
-    const query = `SELECT ${this.projections(columns)}${identity === 'ROWID' ? ', ROWIDTOCHAR(ROWID)' : ''} FROM ${from} WHERE ROWNUM <= :${capBind}`
-      + (predicate ? ` AND (\n${predicate}\n)` : '') + (locked ? ` ${locked.select.lock}` : '');
+    const filters = [continuous ? undefined : `ROWNUM <= :${capBind}`, predicate ? `(\n${predicate}\n)` : undefined].filter(Boolean);
+    const query = `SELECT ${this.projections(columns)}${identity === 'ROWID' ? ', ROWIDTOCHAR(ROWID)' : ''} FROM ${from}`
+      + (filters.length ? ` WHERE ${filters.join(' AND ')}` : '') + (locked ? ` ${locked.select.lock}` : '');
     const batchSize = 25;
-    const result = await session.execute<unknown[]>(query, { ...locked?.binds, [capBind]: maxRows + 1 },
-      { ...this.options(maxRows + 1), resultSet: true, prefetchRows: 0, fetchArraySize: batchSize });
+    const result = await session.execute<unknown[]>(query, continuous ? locked?.binds ?? {} : { ...locked?.binds, [capBind]: maxRows + 1 },
+      { ...this.options(continuous ? 0 : maxRows + 1), resultSet: true, prefetchRows: 0, fetchArraySize: batchSize });
     const rowids = new Map<string, string>();
+    const decode = async (values: unknown[]): Promise<TableRow> => {
+      const row = await materialize(values, columns);
+      if (keyPositions.some(index => row.values[index] === null || row.unavailable.includes(index))) {
+        throw new ConnectionError('La consulta devolvió una clave de fila que no se puede comprobar.');
+      }
+      if (identity === 'ROWID') {
+        const rowid = values[columns.length];
+        if (typeof rowid !== 'string' || !rowid) throw new ConnectionError('Oracle no devolvió un ROWID físico válido.');
+        rowids.set(row.id, rowid);
+      }
+      return row;
+    };
+    let cursor: ResultCursor<TableRow> | undefined;
     let budget = 600_000;
     try {
-      let batch = result.resultSet ? await result.resultSet.getRows(batchSize) : result.rows ?? [];
-      while (batch.length) {
-        try {
-          for (const values of batch) {
-            if (cancelled()) break;
-            if (grid.rows.length >= maxRows) { grid.truncated = true; break; }
-            const row = await materialize(values, columns);
-            if (keyPositions.some(index => row.values[index] === null || row.unavailable.includes(index))) {
-              throw new ConnectionError('La consulta devolvió una clave de fila que no se puede comprobar.');
-            }
-            budget -= row.values.reduce((total, value) => total + Buffer.byteLength(value ?? '') + 4, 0);
-            if (budget < 0) { grid.truncated = true; break; }
-            if (identity === 'ROWID') {
-              const rowid = values[columns.length];
-              if (typeof rowid !== 'string' || !rowid) throw new ConnectionError('Oracle no devolvió un ROWID físico válido.');
-              rowids.set(row.id, rowid);
-            }
-            grid.rows.push(row);
+      if (continuous) {
+        if (!result.resultSet) throw new ConnectionError('Oracle no devolvió un cursor para la carga continua.');
+        const reader = new ResultCursor(result.resultSet, async batch => {
+          try {
+            const rows: TableRow[] = [];
+            for (const values of batch) rows.push(await decode(values));
+            return rows;
           }
-        } finally {
-          await releaseLobs(batch);
+          finally { await releaseLobs(batch); }
+        });
+        const page = await reader.read(maxRows, budget, cancelled);
+        grid.rows = page.rows;
+        grid.streaming = grid.truncated = page.more;
+        if (page.more) cursor = reader;
+      } else {
+        let batch = result.resultSet ? await result.resultSet.getRows(batchSize) : result.rows ?? [];
+        while (batch.length) {
+          try {
+            for (const values of batch) {
+              if (cancelled()) break;
+              if (grid.rows.length >= maxRows) { grid.truncated = true; break; }
+              const row = await decode(values);
+              budget -= row.values.reduce((total, value) => total + Buffer.byteLength(value ?? '') + 4, 0);
+              if (budget < 0) { grid.truncated = true; break; }
+              grid.rows.push(row);
+            }
+          } finally {
+            await releaseLobs(batch);
+          }
+          if (!result.resultSet || grid.truncated || cancelled() || batch.length < batchSize) break;
+          batch = await result.resultSet.getRows(batchSize);
         }
-        if (!result.resultSet || grid.truncated || cancelled() || batch.length < batchSize) break;
-        batch = await result.resultSet.getRows(batchSize);
       }
     } finally {
-      await closeResultSets(result);
+      if (!cursor) await closeResultSets(result);
     }
     if (cancelled()) return undefined;
     if (this.snapshots.size >= maxSnapshots) {
       const oldest = this.snapshots.keys().next().value;
-      if (oldest) this.snapshots.delete(oldest);
+      if (oldest) {
+        void this.closeResults(oldest);
+        this.snapshots.delete(oldest);
+      }
     }
-    this.snapshots.set(grid.id, { profile, session, table, grid, keyPositions, rowids, locked });
+    this.snapshots.set(grid.id, { profile, session, table, grid, keyPositions, rowids, locked, cursor });
     return grid;
   }
 
@@ -151,6 +231,7 @@ export class TableEditor {
       if (session !== snapshot.session || this.snapshots.get(id) !== snapshot || snapshot.applied) {
         throw new ConnectionError('La sesión o la tabla cambiaron. Actualiza la grilla.');
       }
+      await this.stop(snapshot);
       const actual = await this.table(session, snapshot.table);
       if (actual.objectId !== snapshot.table.objectId || actual.lastDdl !== snapshot.table.lastDdl) throw new ConnectionError('La tabla se recreó. Vuelve a abrirla.');
       const operations = this.prepare(snapshot, changes);

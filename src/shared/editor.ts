@@ -1,6 +1,8 @@
 import type { PlsqlTab } from './plsql';
 import type { ConnectionResult } from './connections';
 
+export const EDITOR_EXTENSIONS = ['sql', 'pck'] as const;
+
 export const EDITOR_CHANNELS = {
   open: 'editor:open',
   save: 'editor:save',

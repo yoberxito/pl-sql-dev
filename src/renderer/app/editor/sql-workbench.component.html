@@ -1,7 +1,7 @@
 <section class="editor-area" aria-label="Consultas SQL">
   <div class="tab-bar">
     <div class="sql-tabs" role="tablist" aria-label="Pestañas SQL">
-      @for (tab of tabs(); track tab.id) {
+      @for (tab of visibleTabs(); track tabKey(tab)) {
         <div class="tab" [class.active]="tab.id === activeId()">
           <button class="tab-select" type="button" role="tab" [id]="'sql-tab-' + tab.id"
             [attr.aria-selected]="tab.id === activeId()" aria-controls="sql-editor-panel"
@@ -9,7 +9,7 @@
             (keydown)="navigate($event, tab.id)">
             <lucide-icon name="code-2" [size]="15" aria-hidden="true" />
             <span [title]="name(tab)">{{ name(tab) }}</span>
-            @if (tab.dirty) { <span class="unsaved" aria-label="Cambios sin guardar" title="Cambios sin guardar">●</span> }
+            @if (tabDirty(tab)) { <span class="unsaved" aria-label="Cambios sin guardar" title="Cambios sin guardar">●</span> }
           </button>
           <button class="icon-button" type="button" [attr.aria-label]="'Cerrar consulta ' + tab.id"
             [disabled]="busy()" (click)="close(tab)"><lucide-icon name="x" [size]="13" aria-hidden="true" /></button>
@@ -32,9 +32,36 @@
           <button type="button" [disabled]="busy() || !connected(plsql.profile)"
             (click)="procedureRequested.emit({ profile: plsql.profile, object: plsql.object })">Ejecutar procedimiento…</button>
         }
+        @if (packageActive()) {
+          <ng-container [ngTemplateOutlet]="packageNavigation" />
+        }
+      </div>
+    } @else if (packageActive()) {
+      <div class="plsql-bar" role="group" aria-label="Herramientas del paquete local">
+        <ng-container [ngTemplateOutlet]="packageNavigation" />
       </div>
     }
   }
+
+  <ng-template #packageNavigation>
+    <div class="package-navigation" role="group" aria-label="Secciones del paquete">
+      <button type="button" [class.accent]="packagePartActive('spec')" [disabled]="busy() || !hasPackagePart('spec')"
+        (click)="jumpToPackagePart('spec')">Especificación</button>
+      <button type="button" [class.accent]="packagePartActive('body')" [disabled]="busy() || !hasPackagePart('body')"
+        (click)="jumpToPackagePart('body')">Cuerpo</button>
+      <select #routine aria-label="Procedimientos y funciones" [disabled]="busy() || !routineGroups().length"
+        (change)="jumpToPackageRoutine(routine.value); routine.value = ''">
+        <option value="">Procedimientos y funciones…</option>
+        @for (group of routineGroups(); track group.kind) {
+          <optgroup [label]="group.label">
+            @for (item of group.routines; track item.key) {
+              <option [value]="item.key">{{ item.label }}</option>
+            }
+          </optgroup>
+        }
+      </select>
+    </div>
+  </ng-template>
 
   <div #editorHost class="editor-host" id="sql-editor-panel" role="tabpanel"
     [attr.aria-labelledby]="activeId() ? 'sql-tab-' + activeId() : null" [hidden]="!activeId()"></div>

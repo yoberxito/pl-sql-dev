@@ -24,7 +24,7 @@ El modo de desarrollo usa Angular en `127.0.0.1:4200`. Angular recompila el rend
 
 ## Distribución para Windows
 
-La versión 0.2.2 genera `SQL-Studio-Setup-0.2.2-x64.exe` en `release/`. El instalador incluye accesos directos y desinstalador. Consulta los requisitos de Oracle y el procedimiento de actualización. [Instalación](docs/instalacion.md)
+La versión 0.2.5 genera `SQL-Studio-Setup-0.2.5-x64.exe` en `release/`. El instalador incluye accesos directos y desinstalador. Consulta los requisitos de Oracle y el procedimiento de actualización. [Instalación](docs/instalacion.md)
 
 [Manual de usuario](docs/manual-de-usuario.md) · [Notas de versión](CHANGELOG.md)
 
@@ -77,7 +77,7 @@ Haz clic en un objeto para ver su descripción, o abre el menú contextual con e
 
 Cada pestaña tiene su propio modelo Monaco, numeración, historial de deshacer y posición de edición. El editor resalta Oracle SQL y PL/SQL. Las sugerencias de palabras reservadas están disponibles sin conexión. Con una sesión seleccionada en **Objetos**, Monaco también consulta las tablas, vistas y columnas visibles para esa sesión. Se admiten referencias directas como `HR.EMPLOYEES` y alias como `e.EMPLOYEE_ID` en una consulta con `FROM HR.EMPLOYEES e`.
 
-Usa **Archivo** para abrir, guardar o guardar como. Los archivos deben tener extensión `.sql`, estar codificados en UTF-8 y pesar hasta 2 MiB. Si un archivo abierto cambia externamente, SQL Studio pide volver a abrirlo o guardarlo con otro destino antes de escribir.
+Usa **Archivo** para abrir, guardar o guardar como. Se admiten archivos `.sql` y `.pck` de hasta 2 MiB. Los archivos `.sql` usan UTF-8. Los paquetes también admiten Windows-1252 y UTF-16 con marca de codificación. Si un archivo abierto cambia externamente, SQL Studio pide volver a abrirlo o guardarlo con otro destino antes de escribir.
 
 | Acción | Atajo predeterminado |
 | --- | --- |
@@ -104,7 +104,7 @@ El script se detiene en el primer error. **Cancelar ejecución** solicita la int
 
 ## Grilla de resultados
 
-Los resultados se pueden ordenar y filtrar por columna. La paginación local recorre las filas de la vista previa. Selecciona filas con las casillas o un rango de celdas con **Mayús + clic**. **Copiar** y **Pegar**, o Ctrl+C y Ctrl+V dentro de la grilla, intercambian texto tabulado con Excel, incluidas celdas entrecomilladas con saltos de línea.
+Los resultados se pueden ordenar y filtrar por columna. En **Filas por página**, elige **Todas** y desplázate hacia el final para traer más registros de una consulta `SELECT` ejecutada por separado. La grilla muestra la cantidad cargada y deja disponible **Cargar más** si estás usando filtros. La carga continua admite hasta 50.000 filas o 64 MiB por resultado. Para ampliar un `FOR UPDATE` truncado, confirma que quieres volver a ejecutar el `SELECT`, que puede bloquear todas las filas coincidentes. Los scripts con múltiples sentencias mantienen la vista previa limitada. Selecciona filas con las casillas o un rango de celdas con **Mayús + clic**. **Copiar** y **Pegar**, o Ctrl+C y Ctrl+V dentro de la grilla, intercambian texto tabulado con Excel, incluidas celdas entrecomilladas con saltos de línea.
 
 Para editar, abre **Editar datos de la tabla** desde el catálogo o desde un resultado directo `SELECT * FROM esquema.tabla`. La aplicación abre una vista nueva de la tabla y comprueba su identidad en el diccionario. Las consultas con joins, agregaciones o proyecciones personalizadas se muestran en modo de solo lectura. La edición usa la clave primaria completa o un ROWID físico de una tabla elegible. La clave primaria puede indicarse al insertar y queda fija al actualizar.
 
@@ -130,7 +130,9 @@ Excel se exporta con los campos de texto almacenados como texto. El CSV conserva
 
 ## Desarrollo PL/SQL
 
-Desde el menú de un objeto en **Objetos**, abre **Editar código PL/SQL** para un procedimiento, función o trigger. Para un paquete, **Editar especificación** y **Editar cuerpo del paquete** abren pestañas independientes vinculadas a su sesión de Oracle. El editor carga el fuente visible en `ALL_SOURCE` y recupera los borradores locales. El código protegido con WRAP se abre en solo lectura. **Guardar** crea una copia `.sql`. **Compilar objeto** aplica los cambios en Oracle.
+Desde el menú de un objeto en **Objetos**, abre **Editar código PL/SQL** para un procedimiento, función o trigger. La especificación y el cuerpo de un paquete comparten una pestaña. Usa los botones **Especificación** y **Cuerpo** para cambiar de fuente y el desplegable **Procedimientos y funciones** para saltar a una rutina. El editor carga el fuente visible en `ALL_SOURCE` y conserva por separado los borradores de las dos secciones. El código protegido con WRAP se abre en solo lectura. **Guardar** crea una copia `.sql`. **Compilar objeto** aplica en Oracle la sección activa.
+
+Para instalar un paquete desde un `.pck` local, ábrelo desde **Archivo → Abrir archivo** y selecciona la conexión de destino. Usa **Ejecutar script** para compilar las definiciones del archivo en orden y confirma el DDL. Los botones **Especificación** y **Cuerpo** y el desplegable de rutinas navegan por el mismo archivo. Separa las definiciones con `/` en una línea propia.
 
 La compilación requiere autorización explícita para el DDL porque Oracle puede confirmar la transacción pendiente. Antes de enviar el DDL, SQL Studio vuelve a leer el fuente y bloquea la compilación si la revisión cambió. **Recargar fuente** permite volver a la revisión de Oracle. Los errores y avisos de `ALL_ERRORS` se muestran debajo del editor. Selecciona un mensaje con posición para ir a su línea y columna en Monaco.
 

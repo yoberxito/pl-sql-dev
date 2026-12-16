@@ -4,6 +4,8 @@
 .grid-tools button:hover:not(:disabled) { background: var(--hover); }
 .grid-tools button:disabled { opacity: .5; cursor: default; }
 .grid-tools .accent { background: var(--accent-surface); color: var(--accent); }
+.grid-page-size { display: inline-flex; align-items: center; gap: 5px; margin-inline-start: auto; color: var(--muted); }
+.grid-page-size select { padding: 4px; background: var(--surface-raised); color: var(--text); border: 1px solid var(--border); border-radius: 4px; font: inherit; }
 .edit-lock { display: inline-flex; align-items: center; gap: 4px; }
 .edit-lock lucide-icon { display: inline-flex; }
 .identity, .grid-status { color: var(--muted); }

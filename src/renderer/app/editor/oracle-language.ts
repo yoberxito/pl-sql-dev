@@ -34,7 +34,7 @@ export function registerOracleLanguage(
   activeConnection: () => string | undefined,
 ): monaco.IDisposable {
   const registration = [
-    monaco.languages.register({ id: oracleLanguageId, extensions: ['.sql'], aliases: ['Oracle SQL / PL/SQL'] }),
+    monaco.languages.register({ id: oracleLanguageId, extensions: ['.sql', '.pck'], aliases: ['Oracle SQL / PL/SQL'] }),
     monaco.languages.setLanguageConfiguration(oracleLanguageId, {
       comments: { lineComment: '--', blockComment: ['/*', '*/'] },
       brackets: [['(', ')'], ['[', ']']],

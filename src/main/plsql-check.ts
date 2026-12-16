@@ -9,7 +9,7 @@ export function createPlsqlFixture(owner: string) {
   const procedure = 'PROCEDURE DEMO_PROCEDURE';
   const body = new Map([
     ['PACKAGE', 'PACKAGE DEMO_PACKAGE AS PROCEDURE CALC; END;'],
-    ['PACKAGE BODY', 'PACKAGE BODY DEMO_PACKAGE AS PROCEDURE CALC IS BEGIN NULL; END; END;'],
+    ['PACKAGE BODY', 'PACKAGE BODY DEMO_PACKAGE AS\n  PROCEDURE PRIVATE_CALC IS BEGIN NULL; END;\n  PROCEDURE CALC IS BEGIN PRIVATE_CALC; END;\nEND;'],
     ['PROCEDURE', procedure + '(P_IN IN VARCHAR2, P_OUT OUT NUMBER, P_COUNT IN OUT NUMBER) AS\nBEGIN\n  NULL;\nEND;'],
     ['FUNCTION', 'FUNCTION DEMO_FUNCTION RETURN NUMBER IS BEGIN RETURN 1; END;'],
     ['TRIGGER', 'TRIGGER DEMO_TRIGGER BEFORE INSERT ON EMPLOYEES BEGIN NULL; END;'],
@@ -84,7 +84,38 @@ export async function verifyPlsql(window: BrowserWindow): Promise<void> {
   window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'A', modifiers: ['control'] });
   await window.webContents.insertText('PROCEDURE DEMO_PROCEDURE(P_IN IN VARCHAR2, P_OUT OUT NUMBER, P_COUNT IN OUT NUMBER) AS\nBEGIN\n  P_OUT := 12345678901234567890;\n  P_COUNT := P_COUNT + 1;\nEND;');
   await window.webContents.executeJavaScript(`(${verifyPlsqlEditor.toString()})('compile')`);
+  await window.webContents.executeJavaScript(`(${verifyPackageTab.toString()})()`);
   console.log('OK: ALL_SOURCE, compilación, ALL_ERRORS, navegación Monaco y ejecución PL/SQL con IN, OUT e IN OUT');
+}
+
+async function verifyPackageTab(): Promise<void> {
+  const waitFor = async <T>(read: () => T | undefined | null | false, message: string): Promise<T> => {
+    for (let attempt = 0; attempt < 150; attempt++) {
+      const value = read();
+      if (value) return value;
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    throw new Error(message);
+  };
+  const button = (label: string, parent: ParentNode = document) =>
+    [...parent.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.trim() === label);
+  const category = await waitFor(() => button('Paquetes'), 'Falta la categoría de paquetes');
+  if (category.getAttribute('aria-expanded') !== 'true') category.click();
+  (await waitFor(() => document.querySelector<HTMLButtonElement>('[aria-label="Acciones de DEMO_PACKAGE"]'), 'Falta el paquete')).click();
+  (await waitFor(() => button('Editar especificación'), 'Falta la acción para editar el paquete')).click();
+  const nav = await waitFor(() => document.querySelector<HTMLElement>('.plsql-bar .package-navigation'), 'Faltan secciones del paquete Oracle');
+  const picker = await waitFor(() => nav.querySelector('select:not([disabled])') as HTMLSelectElement | null, 'Faltan las rutinas del paquete');
+  const privateRoutine = [...picker.options].find(item => item.textContent?.includes('PRIVATE_CALC'));
+  if (!privateRoutine || picker.querySelectorAll('optgroup').length !== 2) throw new Error('No se listaron las rutinas de ambos fuentes');
+  picker.value = privateRoutine.value;
+  picker.dispatchEvent(new Event('change', { bubbles: true }));
+  await waitFor(() => button('Cuerpo', nav)?.classList.contains('accent') && document.body.innerText.includes('Lín. 2, col. 1'),
+    'La rutina privada no abrió el cuerpo en la línea esperada');
+  if ([...document.querySelectorAll('.sql-tabs [role="tab"]')].filter(tab => tab.textContent?.includes('DEMO_PACKAGE')).length !== 1) {
+    throw new Error('El paquete Oracle se repartió entre varias pestañas visibles');
+  }
+  button('Especificación', nav)?.click();
+  await waitFor(() => button('Especificación', nav)?.classList.contains('accent'), 'No se pudo volver a la especificación');
 }
 
 async function verifyPlsqlIpc(): Promise<void> {

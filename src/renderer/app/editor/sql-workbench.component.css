@@ -33,6 +33,8 @@ footer button { padding: 5px 8px; border: 1px solid var(--border); border-radius
 
 .plsql-bar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 5px 8px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; }
 .plsql-bar button { border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; }
+.package-navigation { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.package-navigation select { max-width: min(330px, 100%); padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; }
 .plsql-diagnostics { max-height: 120px; overflow: auto; border-top: 1px solid var(--border); }
 .diagnostic { display: flex; align-items: baseline; text-align: start; gap: 8px; width: 100%; padding: 4px 8px; font-size: 12px; }
 .diagnostic span { color: var(--negative); flex: none; }

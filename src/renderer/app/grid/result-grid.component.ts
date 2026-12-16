@@ -1,4 +1,4 @@
-import { Component, ElementRef, Input, OnChanges, type SimpleChanges, computed, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, Input, type OnChanges, type OnDestroy, type SimpleChanges, computed, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AgGridAngular } from 'ag-grid-angular';
 import { LucideAngularModule } from 'lucide-angular';
@@ -33,7 +33,7 @@ const emptySelection: RowSelectionOptions = { mode: 'multiRow', checkboxes: true
   templateUrl: './result-grid.component.html',
   styleUrl: './result-grid.component.css',
 })
-export class ResultGridComponent implements OnChanges {
+export class ResultGridComponent implements OnChanges, OnDestroy {
   @Input() statement?: StatementResult;
   @Input() profileId?: string;
   @Input() profileLabel?: string;
@@ -52,6 +52,10 @@ export class ResultGridComponent implements OnChanges {
   readonly commitPreview = signal(false);
   readonly chosen = signal<DisplayRow[]>([]);
   readonly changeList = computed(() => [...this.draft().entries()]);
+  readonly pageSizes = [10, 20, 50, 100];
+  readonly pageSize = signal<number | null>(20);
+  readonly moreRows = signal(false);
+  readonly loadStopped = signal(false);
   readonly selection = emptySelection;
   readonly exportDialog = viewChild.required<ElementRef<HTMLDialogElement>>('exportOptions');
   exportFormat: ExportFormat = 'xlsx';
@@ -65,6 +69,7 @@ export class ResultGridComponent implements OnChanges {
   private anchor?: Point;
   private end?: Point;
   private baseline = new Map<string, DisplayRow>();
+  private destroyed = false;
 
   readonly definitions = computed<ColDef<DisplayRow>[]>(() => {
     const table = this.grid();
@@ -102,8 +107,107 @@ export class ResultGridComponent implements OnChanges {
       this.needsRefresh.set(false);
       this.statementHeaders.set(this.statement.columns ?? []);
       this.grid.set(this.statement.grid);
+      this.moreRows.set(!!(this.statement.grid?.truncated ?? this.statement.truncated));
+      this.loadStopped.set(false);
       this.resetRows(this.statement.grid?.rows ?? (this.statement.rows ?? []).map((values, index) =>
         ({ id: `query-${index}`, values, unavailable: [], deletable: false })));
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.destroyed = true;
+    const api = window.sqlStudio;
+    const grid = this.grid();
+    const cursor = this.statement?.cursorId;
+    if (grid?.streaming) {
+      grid.streaming = false;
+      void api?.grid.closeResults(grid.id).catch(() => undefined);
+    }
+    if (cursor && this.statement) {
+      this.statement.cursorId = undefined;
+      void api?.execution.closeResults(cursor).catch(() => undefined);
+    }
+  }
+
+  setPageSize(size: number | null): void {
+    this.pageSize.set(size);
+    if (size === null && (this.grid() || this.statement?.cursorId)) void this.loadMore();
+  }
+
+  onScrollEnd(): void {
+    const last = this.api?.getLastDisplayedRowIndex() ?? -1;
+    const count = this.api?.getDisplayedRowCount() ?? 0;
+    if (last >= 0 && last >= count - 10 && (this.statement?.cursorId || this.grid()?.streaming)) void this.loadMore();
+  }
+
+  async loadMore(): Promise<void> {
+    const api = window.sqlStudio;
+    const grid = this.grid();
+    const statement = this.statement;
+    if (!api || this.pageSize() !== null || !this.moreRows() || this.loadStopped() || this.busy() || this.executionBusy) return;
+    if (grid && !grid.streaming) {
+      if (this.draft().size || this.data().some(row => row.fresh)) {
+        this.status.set('Aplica o descarta los cambios de la grilla antes de ampliar la consulta.');
+        return;
+      }
+      if (statement?.grid && !window.confirm('Se volverá a ejecutar el FOR UPDATE sin el límite de vista previa. Oracle puede bloquear todas las filas que coincidan. ¿Continuar?')) {
+        this.pageSize.set(20);
+        return;
+      }
+    }
+    this.busy.set(true);
+    this.status.set('');
+    try {
+      if (grid && !grid.streaming) {
+        const result = await api.grid.expand(grid.id, !!statement?.grid);
+        if (!result.ok) throw new Error(result.message);
+        if (this.destroyed || this.grid() !== grid) {
+          if (result.value.streaming) await api.grid.closeResults(result.value.id);
+          return;
+        }
+        this.grid.set(result.value);
+        if (statement?.grid) statement.grid = result.value;
+        this.moreRows.set(result.value.truncated);
+        this.resetRows(result.value.rows);
+      } else if (grid) {
+        const result = await api.grid.more(grid.id);
+        if (!result.ok) throw new Error(result.message);
+        if (this.destroyed || this.grid() !== grid) return;
+        const { rows, more, limited } = result.value;
+        grid.rows = [...grid.rows, ...rows];
+        grid.streaming = more;
+        grid.truncated = more || !!limited;
+        for (const row of rows) this.baseline.set(row.id, row);
+        this.data.update(current => [...current, ...rows]);
+        this.showLoadProgress(more, limited);
+      } else if (statement?.cursorId) {
+        const result = await api.execution.more(statement.cursorId);
+        if (!result.ok) throw new Error(result.message);
+        if (this.destroyed || this.statement !== statement) return;
+        const { rows, more, limited } = result.value;
+        const previous = statement.rows ?? [];
+        statement.rows = [...previous, ...rows];
+        statement.truncated = more || !!limited;
+        if (!more) statement.cursorId = undefined;
+        this.data.update(current => [...current, ...rows.map((values, index) =>
+          ({ id: `query-${previous.length + index}`, values, unavailable: [], deletable: false }))]);
+        this.showLoadProgress(more, limited);
+      } else {
+        throw new Error('Vuelve a ejecutar la consulta para continuar cargando filas.');
+      }
+    } catch (error) {
+      this.loadStopped.set(true);
+      this.status.set(error instanceof Error ? error.message : 'No se pudieron cargar más filas.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  private showLoadProgress(more: boolean, limited?: boolean): void {
+    this.moreRows.set(more || !!limited);
+    if (limited) {
+      this.loadStopped.set(true);
+      this.status.set('Se alcanzó el límite de 50.000 filas o 64 MiB por resultado. Acota la consulta para ver las filas restantes.');
     }
   }
 
@@ -153,6 +257,8 @@ export class ResultGridComponent implements OnChanges {
       const result = snapshotId ? await api.refresh(snapshotId) : await api.open(this.profileId, ref);
       if (!result.ok) { this.status.set(result.message); return; }
       this.grid.set(result.value);
+      this.moreRows.set(result.value.truncated);
+      this.loadStopped.set(false);
       this.needsRefresh.set(false);
       this.resetRows(result.value.rows);
     } catch {
@@ -195,6 +301,10 @@ export class ResultGridComponent implements OnChanges {
     this.status.set('');
     const name = action.toUpperCase();
     try {
+      if (grid.streaming) {
+        await window.sqlStudio?.grid.closeResults(grid.id);
+        grid.streaming = false;
+      }
       const result = await api.transaction(profile, action, confirmed);
       if (!result.ok || result.value.status !== 'ok') {
         this.status.set((result.ok ? result.value.message : result.message) ?? `No se pudo completar ${name}.`);
@@ -270,6 +380,7 @@ export class ResultGridComponent implements OnChanges {
     try {
       if (commit) {
         const result = await api.applyAndCommit(grid.id, changes, true);
+        grid.streaming = false;
         if (!result.ok) { this.status.set(result.message); return; }
         const { applied, commitError } = result.value;
         this.resetAfterTransaction(commitError
@@ -278,6 +389,7 @@ export class ResultGridComponent implements OnChanges {
         return;
       }
       const result = await api.apply(grid.id, changes, true);
+      grid.streaming = false;
       if (!result.ok) { this.status.set(result.message); return; }
       applied = result.value;
       this.resetRows([]);
@@ -297,6 +409,7 @@ export class ResultGridComponent implements OnChanges {
   private resetAfterTransaction(message: string): void {
     this.unlocked.set(false);
     this.needsRefresh.set(true);
+    this.moreRows.set(false);
     this.resetRows([]);
     this.status.set(message);
   }
@@ -555,8 +668,16 @@ export class ResultGridComponent implements OnChanges {
   }
 
   private inRange(row: string, column: string): boolean {
-    const range = this.range();
-    return !!range?.rows.some(item => item.id === row) && range.columns.includes(columnIndex(column));
+    if (!this.anchor || !this.end || !this.api) return false;
+    const first = this.api.getRowNode(this.anchor.row)?.rowIndex ?? -1;
+    const last = this.api.getRowNode(this.end.row)?.rowIndex ?? -1;
+    const current = this.api.getRowNode(row)?.rowIndex ?? -1;
+    if (first < 0 || last < 0 || current < Math.min(first, last) || current > Math.max(first, last)) return false;
+    const columns = this.displayedColumns();
+    const left = columns.indexOf(columnIndex(this.anchor.column));
+    const right = columns.indexOf(columnIndex(this.end.column));
+    const index = columns.indexOf(columnIndex(column));
+    return left >= 0 && right >= 0 && index >= Math.min(left, right) && index <= Math.max(left, right);
   }
 }
 

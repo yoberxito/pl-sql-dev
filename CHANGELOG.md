@@ -1,5 +1,19 @@
 # Notas de versión
 
+## SQL Studio 0.2.5
+
+- Abre, guarda y ejecuta paquetes PL/SQL desde archivos `.pck` locales.
+- Navega entre la especificación, el cuerpo y las rutinas de un paquete desde una sola pestaña del editor.
+
+## SQL Studio 0.2.4
+
+- **Filas por página → Todas** carga más filas de un `SELECT` ejecutado por separado al llegar al final y muestra la cantidad recuperada.
+- Un resultado editable `FOR UPDATE` puede ampliarse tras confirmar la ejecución sin el límite de vista previa.
+
+## SQL Studio 0.2.3
+
+- Añade **Filas por página → Todas** para recorrer los resultados cargados con desplazamiento continuo.
+
 ## SQL Studio 0.2.2
 
 - Pega un bloque de Excel sobre filas existentes e inserta las filas sobrantes en el mismo lote de hasta 200 registros.

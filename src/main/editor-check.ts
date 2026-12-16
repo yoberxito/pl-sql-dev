@@ -5,12 +5,29 @@ import { join } from 'node:path';
 import { BrowserWindow, type dialog } from 'electron';
 import { readLegacyRendererLayout } from './legacy-renderer-layout';
 import { SqlFiles } from './editor/files';
+import { packageDeclarations, packageExecutionText, packageRoutines } from '../renderer/app/editor/package-file';
+import { splitScript } from './execution/script';
+
+const packageFixture = [
+  'PACKAGE "Demo" AS',
+  '  PROCEDURE CALC;',
+  "  marker CONSTANT VARCHAR2(100) := q'[PROCEDURE FAKE]';",
+  'END;', '/',
+  'PACKAGE BODY "Demo" AS',
+  '  -- definición del paquete',
+  '  PROCEDURE INTERNAL_CALL IS BEGIN NULL; END;',
+  '  PROCEDURE CALC IS BEGIN INTERNAL_CALL; END;',
+  'END;', '/', '',
+].join('\n');
 
 export function createEditorTestDialogs(directory: string): Pick<typeof dialog, 'showOpenDialog' | 'showSaveDialog'> {
   const source = join(directory, 'fixture.sql');
+  const packagePath = join(directory, 'fixture.pck');
   writeFileSync(source, 'select e.employee_id from hr.employees e;');
+  writeFileSync(packagePath, Buffer.from(packageFixture, 'latin1'));
+  let next = 0;
   return {
-    async showOpenDialog() { return { canceled: false, filePaths: [source] }; },
+    async showOpenDialog() { return { canceled: false, filePaths: [next++ === 0 ? source : packagePath] }; },
     async showSaveDialog() { return { canceled: false, filePath: join(directory, 'saved.sql') }; },
   };
 }
@@ -24,6 +41,7 @@ export async function verifyEditor(window: BrowserWindow): Promise<void> {
   await window.webContents.executeJavaScript(`(${verifyMonacoSuggestions.toString()})()`);
   await window.loadURL(window.webContents.getURL());
   await window.webContents.executeJavaScript(`(${verifyRecoveredEditor.toString()})()`);
+  await window.webContents.executeJavaScript(`(${verifyLocalPackage.toString()})()`);
   console.log('OK: Monaco, formato, búsqueda, reemplazo, metadatos, atajos, archivos y recuperación');
 }
 
@@ -63,9 +81,68 @@ function verifyFiles(): void {
     assert.deepEqual(reopened.recover()?.tabs[0].file, saved);
     reopened.save(saved, 'select 3 from dual;');
     assert.equal(readFileSync(path, 'utf8'), '\ufeffselect 3 from dual;');
+    const packagePath = join(directory, 'script.PCK');
+    writeFileSync(packagePath, Buffer.from(packageFixture, 'latin1'));
+    const openedPackage = files.open(packagePath);
+    assert.equal(openedPackage.text, packageFixture);
+    const sections = packageDeclarations(openedPackage.text);
+    assert.deepEqual(sections.map(part => part.kind), ['spec', 'body']);
+    assert.deepEqual(packageRoutines(openedPackage.text).map(item => item.name), ['CALC', 'INTERNAL_CALL', 'CALC']);
+    const source = packageExecutionText(openedPackage.text, sections[1].offset + 8);
+    const statements = splitScript(source.text);
+    assert.deepEqual(statements.map(item => item.implicitCommit), [true, true]);
+    assert.match(statements[1].text, /^CREATE OR REPLACE PACKAGE BODY/);
+    assert.ok(source.text.slice(source.cursor).startsWith('BODY'));
+    const updated = packageFixture.replace('definición', 'edición');
+    const savedPackage = files.save(openedPackage.file, updated);
+    assert.deepEqual(readFileSync(packagePath), Buffer.from(updated, 'latin1'));
+    const utf16 = join(directory, 'utf16.pck');
+    writeFileSync(utf16, Buffer.from('\ufeff' + packageFixture, 'utf16le'));
+    assert.equal(files.open(utf16).text, packageFixture);
+    assert.equal(files.saveAs(join(directory, 'copy.pck'), updated).name, 'copy.pck');
+    files.remember({ activeId: 9, tabs: [{ file: savedPackage, id: 9, dirty: false, text: updated, line: 6, column: 1 }] });
+    assert.deepEqual(new SqlFiles(directory).recover()?.tabs[0].file, savedPackage);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+}
+
+async function verifyLocalPackage(): Promise<void> {
+  const waitFor = async <T>(read: () => T | undefined | null | false, message: string): Promise<T> => {
+    for (let attempt = 0; attempt < 160; attempt++) {
+      const value = read();
+      if (value) return value;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error(message);
+  };
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'o', ctrlKey: true, cancelable: true }));
+  const picker = await waitFor(() => document.querySelector<HTMLSelectElement>('.package-navigation select'), 'No se abrió el .pck local');
+  const count = document.querySelectorAll('.sql-tabs [role="tab"]').length;
+  const section = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.package-navigation button')]
+    .find(item => item.textContent?.trim() === label);
+  section('Cuerpo')?.click();
+  await waitFor(() => document.body.innerText.includes('Lín. 6, col. 1'), 'Cuerpo no navegó a la definición local');
+  section('Especificación')?.click();
+  await waitFor(() => document.body.innerText.includes('Lín. 1, col. 1'), 'Especificación no navegó a la definición local');
+  const routine = [...picker.options].find(item => item.textContent?.includes('INTERNAL_CALL'));
+  if (!routine || [...picker.options].some(item => item.textContent?.includes('FAKE'))) throw new Error('Índice de rutinas .pck incorrecto');
+  picker.value = routine.value;
+  picker.dispatchEvent(new Event('change', { bubbles: true }));
+  await waitFor(() => document.body.innerText.includes('Lín. 8, col. 1'), 'El desplegable no navegó a la rutina');
+  if (document.querySelectorAll('.sql-tabs [role="tab"]').length !== count) throw new Error('Cambiar de sección abrió otra pestaña');
+  const script = await waitFor(() => {
+    const button = document.querySelector<HTMLButtonElement>('[aria-label="Ejecutar script"]');
+    return button && !button.disabled && button;
+  }, 'No se habilitó Ejecutar script para el .pck');
+  script.click();
+  const submit = await waitFor(() => document.querySelector<HTMLButtonElement>('dialog.execution-dialog[open] button[type="submit"]'),
+    'La ejecución del .pck no pidió confirmar el DDL');
+  if (!document.querySelector('dialog.execution-dialog[open] .ddl-warning')?.textContent?.includes('1, 6')) {
+    throw new Error('La confirmación no incluyó las dos partes del paquete');
+  }
+  submit.click();
+  await waitFor(() => document.body.innerText.includes('2 completadas o intentadas'), 'El script del paquete no ejecutó las dos definiciones');
 }
 
 async function exerciseEditor(): Promise<void> {
