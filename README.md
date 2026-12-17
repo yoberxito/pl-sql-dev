@@ -24,7 +24,7 @@ El modo de desarrollo usa Angular en `127.0.0.1:4200`. Angular recompila el rend
 
 ## Distribución para Windows
 
-La versión 0.2.5 genera `SQL-Studio-Setup-0.2.5-x64.exe` en `release/`. El instalador incluye accesos directos y desinstalador. Consulta los requisitos de Oracle y el procedimiento de actualización. [Instalación](docs/instalacion.md)
+La versión 0.2.8 genera `SQL-Studio-Setup-0.2.8-x64.exe` en `release/`. El instalador incluye accesos directos y desinstalador. Consulta los requisitos de Oracle y el procedimiento de actualización. [Instalación](docs/instalacion.md)
 
 [Manual de usuario](docs/manual-de-usuario.md) · [Notas de versión](CHANGELOG.md)
 
@@ -67,6 +67,8 @@ El proceso principal llama a `oracledb.initOracleClient()` antes de abrir la pri
 
 ## Explorador de esquemas
 
+En **Objetos**, despliega un paquete para ver sus fuentes y las rutinas de la especificación y del cuerpo. Selecciona una rutina para ir a su código en la pestaña del paquete. Al desplegar un procedimiento o una función independiente, aparecen su código fuente y los parámetros visibles. Las funciones muestran también su tipo de retorno cuando Oracle lo informa.
+
 Conecta un perfil y selecciona la **Sesión** en **Objetos**. Expande un esquema y una categoría para cargar sus objetos. El árbol incluye tablas, vistas, paquetes, procedimientos, funciones, secuencias, triggers, índices y sinónimos. La búsqueda encuentra coincidencias literales en el nombre, sin distinguir mayúsculas, en los esquemas visibles de la sesión. Las listas muestran hasta 60 elementos por página.
 
 Haz clic en un objeto para ver su descripción, o abre el menú contextual con el botón derecho o **···**. Las tablas y vistas muestran las columnas y restricciones visibles, con referencias de claves cuando el diccionario las expone. Las tablas y los índices incluyen los detalles disponibles del índice. Puedes actualizar una categoría desde su menú o actualizar el explorador completo desde su encabezado.
@@ -100,6 +102,8 @@ Cada perfil conectado tiene su propia sesión Oracle. Las pestañas que ejecutan
 El script se detiene en el primer error. **Cancelar ejecución** solicita la interrupción de la llamada activa y evita que se inicien más sentencias. El error o la cancelación no ejecutan un ROLLBACK automático de las sentencias previas. Revisa el estado antes de confirmar o deshacer.
 
 **Resultados** muestra una vista previa de SELECT, las filas afectadas, los valores de salida y el tiempo por sentencia. **Mensajes** conserva el estado y los mensajes ORA de cada sentencia ejecutada. La vista previa muestra hasta 200 filas por sentencia y 600 por ejecución, con un presupuesto adicional de 750 000 bytes para filas y valores de salida.
+
+La barra inferior muestra la operación activa y su tiempo transcurrido. Los scripts muestran el porcentaje de sentencias procesadas, la línea actual y un registro en vivo en **Mensajes**. Las consultas individuales muestran la espera de Oracle. **Compilar objeto** muestra el avance por etapas, incluida la lectura de diagnósticos.
 
 
 ## Grilla de resultados

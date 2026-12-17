@@ -53,6 +53,12 @@ button:not([mat-menu-item]):disabled { opacity: 0.55; cursor: default; }
 .node lucide-icon { color: var(--quiet); }
 .node.schema { font-weight: 650; }
 .schema lucide-icon:nth-child(2), .object lucide-icon { color: var(--accent); }
+.object .branch-chevron { color: var(--quiet); }
+.object-outline .node lucide-icon { flex-shrink: 0; }
+.routine-node span { font-size: 11px; }
+.parameter-node { display: grid; gap: 1px; padding: 3px 4px; font-size: 11px; color: var(--muted); }
+.parameter-node strong, .parameter-node span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.parameter-node strong { color: var(--text); font-weight: 500; }
 .object-name, .object-path { display: block; }
 .object-path { font-size: 10px; color: var(--muted); margin-top: 2px; }
 .actions { color: var(--quiet) !important; }

@@ -1,4 +1,4 @@
-import { isPlsqlKind, type PlsqlRef } from '../../../shared/plsql';
+import { isPlsqlKind, type PlsqlRef, type RoutineDetails } from '../../../shared/plsql';
 import type { TableRef } from '../../../shared/grid';
 import { NgTemplateOutlet } from '@angular/common';
 import { Component, ElementRef, Input, output, signal, viewChild, type WritableSignal } from '@angular/core';
@@ -8,6 +8,8 @@ import type {
   CatalogColumn, CatalogObject, CatalogPage, ObjectDescription, ObjectKind,
 } from '../../../shared/catalog';
 import type { ConnectionProfile, ConnectionResult } from '../../../shared/connections';
+import { packageRoutines, type PackageRoutine } from '../editor/package-file';
+import type { OpenPlsqlRequest } from '../editor/sql-workbench.component';
 
 interface PageState<T> {
   items: T[];
@@ -21,6 +23,20 @@ interface Inspection {
   mode: 'description' | 'ddl';
   description?: ObjectDescription;
   ddl?: string;
+  error?: string;
+}
+
+interface PackageSection {
+  kind: 'PACKAGE' | 'PACKAGE BODY';
+  label: string;
+  routines: PackageRoutine[];
+  error?: string;
+}
+
+interface ObjectOutline {
+  loading: boolean;
+  sections?: PackageSection[];
+  routine?: RoutineDetails;
   error?: string;
 }
 
@@ -41,10 +57,12 @@ export class CatalogComponent {
   readonly searchTerm = signal('');
   readonly expandedSchemas = signal(new Set<string>());
   readonly expandedCategories = signal(new Set<string>());
+  readonly expandedObjects = signal(new Set<string>());
+  readonly objectOutlines = signal(new Map<string, ObjectOutline>());
   readonly inspection = signal<Inspection | null>(null);
   readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('inspectionDialog');
   readonly openSql = output<string>();
-  readonly openPlsql = output<{ profile: string; object: PlsqlRef }>();
+  readonly openPlsql = output<OpenPlsqlRequest>();
   readonly isPlsqlKind = isPlsqlKind;
   readonly runProcedure = output<{ profile: string; object: PlsqlRef }>();
   readonly importTable = output<{ profile: string; table: TableRef }>();
@@ -95,6 +113,8 @@ export class CatalogComponent {
     this.branches.clear();
     this.expandedSchemas.set(new Set());
     this.expandedCategories.set(new Set());
+    this.expandedObjects.set(new Set());
+    this.objectOutlines.set(new Map());
     this.schemas.set(initialPage());
     this.searchPage.set(initialPage());
     if (this.searchTerm()) this.moreSearch();
@@ -118,6 +138,9 @@ export class CatalogComponent {
     const key = this.categoryKey(owner, kind);
     if (!this.expandedCategories().has(key)) this.toggle(this.expandedCategories, key);
     this.branch(owner, kind).set(initialPage());
+    const prefix = this.categoryKey(owner, kind).slice(0, -1) + ',';
+    this.expandedObjects.update(current => new Set([...current].filter(key => !key.startsWith(prefix))));
+    this.objectOutlines.update(current => new Map([...current].filter(([key]) => !key.startsWith(prefix))));
     this.moreObjects(owner, kind);
   }
 
@@ -137,6 +160,58 @@ export class CatalogComponent {
 
   objectKey(object: CatalogObject): string {
     return JSON.stringify([object.owner, object.kind, object.name]);
+  }
+
+  canExpandObject(object: CatalogObject): object is CatalogObject & { kind: 'PACKAGE' | 'PROCEDURE' | 'FUNCTION' } {
+    return object.kind === 'PACKAGE' || object.kind === 'PROCEDURE' || object.kind === 'FUNCTION';
+  }
+
+  activateObject(object: CatalogObject): void {
+    if (!this.canExpandObject(object)) {
+      void this.inspect(object, 'description');
+      return;
+    }
+    const key = this.objectKey(object);
+    this.toggle(this.expandedObjects, key);
+    if (this.expandedObjects().has(key) && !this.objectOutlines().has(key)) void this.loadOutline(object);
+  }
+
+  async loadOutline(object: CatalogObject): Promise<void> {
+    const api = window.sqlStudio?.plsql;
+    const profile = this.selectedId();
+    if (!api || !profile || !this.canExpandObject(object)) return;
+    const key = this.objectKey(object);
+    if (this.objectOutlines().get(key)?.loading) return;
+    const pending = { loading: true };
+    this.setOutline(key, pending);
+    let outline: ObjectOutline;
+    try {
+      const { owner, name, kind } = object;
+      if (kind === 'PACKAGE') {
+        const sections = await Promise.all((['PACKAGE', 'PACKAGE BODY'] as const).map(async kind => {
+          const result = await api.load(profile, { owner, name, kind });
+          const label = kind === 'PACKAGE' ? 'Especificación' : 'Cuerpo';
+          return result.ok ? { kind, label, routines: packageRoutines(result.value.source) }
+            : { kind, label, routines: [], error: result.message };
+        }));
+        const error = sections.every(section => section.error) ? sections[0].error : undefined;
+        outline = { sections, error, loading: false };
+      } else {
+        const result = await api.routineDetails(profile, { owner, name, kind });
+        outline = result.ok ? { loading: false, routine: result.value } : { loading: false, error: result.message };
+      }
+    } catch {
+      outline = { loading: false, error: 'No se pudo consultar el desglose del objeto.' };
+    }
+    if (this.objectOutlines().get(key) === pending) this.setOutline(key, outline);
+  }
+
+  private setOutline(key: string, outline: ObjectOutline): void {
+    this.objectOutlines.update(current => new Map(current).set(key, outline));
+  }
+
+  openPackageRoutine(object: CatalogObject, section: PackageSection, routine: PackageRoutine): void {
+    this.openPlsql.emit({ profile: this.selectedId(), object: { owner: object.owner, name: object.name, kind: section.kind }, routine });
   }
 
   kindLabel(kind: ObjectKind): string {

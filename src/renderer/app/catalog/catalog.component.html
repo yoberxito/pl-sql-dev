@@ -122,9 +122,15 @@
 </section>
 
 <ng-template #objectRow let-object let-showOwner="showOwner">
+  @let key = objectKey(object);
+  @let expandable = canExpandObject(object);
+  @let expanded = expandedObjects().has(key);
   <div class="row" (contextmenu)="contextMenu($event, objectActions)">
-    <button class="node object" type="button" (click)="inspect(object, 'description')"
+    <button class="node object" type="button" (click)="activateObject(object)" [attr.aria-expanded]="expandable ? expanded : null"
       [title]="object.owner + '.' + object.name">
+      @if (expandable) {
+        <lucide-icon class="branch-chevron" [name]="expanded ? 'chevron-down' : 'chevron-right'" [size]="13" aria-hidden="true" />
+      }
       <lucide-icon name="code-2" [size]="14" aria-hidden="true" />
       <span>
         <span class="object-name">{{ object.name }}</span>
@@ -155,6 +161,62 @@
       }
     </mat-menu>
   </div>
+  @if (expanded) {
+    @if (objectOutlines().get(key); as outline) {
+      @if (outline.loading) {
+        <p class="hint child-status" role="status">Cargando desglose…</p>
+      } @else if (outline.error) {
+        <p class="error child-status" role="alert">{{ outline.error }}</p>
+        <button class="more child-status" type="button" (click)="loadOutline(object)">Reintentar</button>
+      } @else {
+        <ul class="nodes children object-outline" [attr.aria-label]="'Desglose de ' + object.name">
+          @for (section of outline.sections ?? []; track section.kind) {
+            <li>
+              <button class="node" type="button" [disabled]="!!section.error" [title]="section.error ?? section.label"
+                (click)="editPlsql(object, section.kind === 'PACKAGE BODY')">
+                <lucide-icon name="code-2" [size]="13" aria-hidden="true" />
+                <span>{{ section.label }}</span>
+              </button>
+              @if (section.error) {
+                <p class="hint child-status">Fuente no disponible</p>
+              } @else if (section.routines.length) {
+                <ul class="nodes children" [attr.aria-label]="'Rutinas de ' + section.label">
+                  @for (routine of section.routines; track routine.offset) {
+                    <li>
+                      <button class="node routine-node" type="button" [title]="routine.kind + ' ' + routine.name"
+                        (click)="openPackageRoutine(object, section, routine)">
+                        <lucide-icon [name]="routine.kind === 'FUNCTION' ? 'braces' : 'square-terminal'" [size]="13" aria-hidden="true" />
+                        <span>{{ routine.name }}</span>
+                      </button>
+                    </li>
+                  }
+                </ul>
+              }
+            </li>
+          }
+          @if (outline.routine; as signature) {
+            <li>
+              <button class="node" type="button" (click)="editPlsql(object)">
+                <lucide-icon name="code-2" [size]="13" aria-hidden="true" />
+                <span>Código fuente</span>
+              </button>
+            </li>
+            @for (arg of signature.arguments; track arg.position) {
+              <li class="parameter-node">
+                <strong [title]="arg.name">{{ arg.name || 'Parámetro ' + arg.position }}</strong>
+                <span [title]="arg.direction + ' ' + arg.type">{{ arg.direction }} · {{ arg.type }}</span>
+              </li>
+            }
+            @if (signature.returnType; as returnType) {
+              <li class="parameter-node"><strong>Retorno</strong><span [title]="returnType">{{ returnType }}</span></li>
+            } @else if (!signature.arguments.length) {
+              <li class="hint child-status">Sin parámetros visibles.</li>
+            }
+          }
+        </ul>
+      }
+    }
+  }
 </ng-template>
 
 <dialog #inspectionDialog aria-labelledby="inspection-title" (cancel)="$event.preventDefault(); closeInspection()">

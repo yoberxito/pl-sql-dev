@@ -1,5 +1,6 @@
-import { Injectable, computed, signal } from '@angular/core';
-import type { ExecutionPlan, ExecutionResult, SqlBind, SqlSource, StatementResult } from '../../../shared/execution';
+import { Injectable, computed, inject, signal } from '@angular/core';
+import type { ExecutionLogEntry, ExecutionPlan, ExecutionProgress, ExecutionResult, SqlBind, SqlSource, StatementResult } from '../../../shared/execution';
+import { ExecutionActivity, type ExecutionOutcome } from './execution-activity';
 
 const historyPreference = 'sql-studio.record-history.v1';
 
@@ -25,6 +26,8 @@ interface Prepared {
 
 @Injectable()
 export class ExecutionUi {
+  private readonly activity = inject(ExecutionActivity);
+  private runningActivity?: ReturnType<ExecutionActivity['start']>;
   readonly busy = signal(false);
   readonly captureOutput = signal(false);
   readonly recordHistory = signal(historyEnabled());
@@ -32,12 +35,15 @@ export class ExecutionUi {
   readonly cancelling = signal(false);
   readonly prepared = signal<Prepared | null>(null);
   readonly result = signal<ExecutionResult | null>(null);
+  readonly progress = signal<ExecutionProgress | undefined>(undefined);
+  readonly log = signal<ExecutionLogEntry[]>([]);
   readonly message = signal('');
   readonly formError = signal('');
   readonly profileId = signal<string | undefined>(undefined);
   readonly profileLabel = signal('');
   readonly selected = signal(0);
   readonly statement = computed(() => this.result()?.statements[this.selected()]);
+  readonly currentLog = computed(() => this.result()?.statements ?? this.log());
 
   toggleHistory(): void {
     this.recordHistory.update(enabled => !enabled);
@@ -49,12 +55,16 @@ export class ExecutionUi {
     const api = window.sqlStudio?.execution;
     if (!api || this.busy() || this.prepared()) return false;
     this.begin(profile, label);
+    const activity = this.activity.start('Preparar SQL');
+    activity.stage('Analizando el script…');
+    let outcome: ExecutionOutcome = 'error';
     try {
       const result = await api.preview(source, profile);
       if (!result.ok) {
         this.message.set(result.message);
         return false;
       }
+      outcome = 'ok';
       const pending: Prepared = {
         profile, label, source, plan: result.value,
         fields: result.value.bindNames.map(name => ({ name, direction: 'in', type: 'text', value: '' })),
@@ -70,6 +80,7 @@ export class ExecutionUi {
       this.message.set('No se pudo preparar la ejecución SQL.');
       return false;
     } finally {
+      activity.finish(outcome);
       if (!this.job()) this.busy.set(false);
     }
   }
@@ -108,16 +119,19 @@ export class ExecutionUi {
     const api = window.sqlStudio?.execution;
     if (!job || !api || this.cancelling()) return;
     this.cancelling.set(true);
+    this.runningActivity?.cancelling(true);
     try {
       const result = await api.cancel(job);
-      if (!result.ok && this.job() === job) {
-        this.message.set(result.message);
+      if ((!result.ok || !result.value) && this.job() === job) {
+        if (!result.ok) this.message.set(result.message);
         this.cancelling.set(false);
+        this.runningActivity?.cancelling(false);
       }
     } catch {
       if (this.job() === job) {
         this.message.set('No se pudo enviar la solicitud de cancelación.');
         this.cancelling.set(false);
+        this.runningActivity?.cancelling(false);
       }
     }
   }
@@ -126,18 +140,24 @@ export class ExecutionUi {
     const api = window.sqlStudio?.execution;
     if (!api || this.busy() || this.prepared()) return;
     this.begin(profile, label);
+    const activity = this.activity.start(action.toUpperCase());
+    let outcome: ExecutionOutcome = 'error';
     try {
       const result = await api.transaction(profile, action, confirmed);
-      if (result.ok) this.show({ statements: [result.value], elapsedMs: result.value.elapsedMs, cancelled: false });
+      if (result.ok) {
+        this.show({ statements: [result.value], elapsedMs: result.value.elapsedMs, cancelled: false });
+        outcome = result.value.status;
+      }
       else this.message.set(result.message);
     } catch {
       this.message.set('No se pudo completar la transacción.');
     } finally {
+      activity.finish(outcome);
       this.busy.set(false);
     }
   }
 
-  summary(statement: StatementResult): string {
+  summary(statement: ExecutionLogEntry & Partial<Pick<StatementResult, 'rowsAffected' | 'grid' | 'rows'>>): string {
     const parts = [statement.status === 'ok' ? 'Correcta' : statement.status === 'cancelled' ? 'Cancelada' : 'Error'];
     parts.push(`${statement.elapsedMs} ms`);
     if (statement.rowsAffected !== undefined) parts.push(`${statement.rowsAffected} filas afectadas`);
@@ -152,15 +172,34 @@ export class ExecutionUi {
     const job = crypto.randomUUID();
     this.job.set(job);
     this.busy.set(true);
+    const activity = this.activity.start(pending.plan.count > 1 ? 'Script SQL' : 'Sentencia SQL');
+    this.runningActivity = activity;
+    let outcome: ExecutionOutcome = 'error';
+    let stopProgress: (() => void) | undefined;
     try {
+      stopProgress = api.onProgress(progress => {
+        if (progress.job !== job) return;
+        this.progress.set(progress);
+        activity.progress(progress);
+        if (progress.finished) {
+          const entry = progress.finished;
+          this.log.update(items => [...items, entry]);
+        }
+      });
       const result = await api.run(pending.profile, job, pending.source, binds, confirmed, {
         captureOutput: this.captureOutput(), recordHistory: this.recordHistory(),
       });
-      if (result.ok) this.show(result.value);
+      if (result.ok) {
+        this.show(result.value);
+        outcome = result.value.cancelled ? 'cancelled' : result.value.statements.some(item => item.status === 'error') ? 'error' : 'ok';
+      }
       else this.message.set(result.message);
     } catch {
       this.message.set('No se pudo ejecutar en la sesión Oracle.');
     } finally {
+      stopProgress?.();
+      activity.finish(outcome);
+      this.runningActivity = undefined;
       this.job.set(undefined);
       this.busy.set(false);
       this.cancelling.set(false);
@@ -171,6 +210,8 @@ export class ExecutionUi {
     this.profileId.set(profile);
     this.profileLabel.set(label);
     this.result.set(null);
+    this.log.set([]);
+    this.progress.set(undefined);
     this.selected.set(0);
     this.message.set('');
     this.busy.set(true);

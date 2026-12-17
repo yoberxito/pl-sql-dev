@@ -22,3 +22,14 @@ export function createIpcHandler(authorize: (event: IpcMainInvokeEvent) => Brows
     });
   };
 }
+
+export function ipcNotifier<T>(window: BrowserWindow, channel: string): (payload: T) => void {
+  const frame = window.webContents.mainFrame;
+  const url = frame.url;
+  return payload => {
+    if (window.isDestroyed()) return;
+    try {
+      if (!frame.detached && frame.url === url) frame.send(channel, payload);
+    } catch { /* The renderer can close while Oracle is still working. */ }
+  };
+}

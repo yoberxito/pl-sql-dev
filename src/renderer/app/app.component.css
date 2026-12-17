@@ -150,6 +150,10 @@ nav button { font-size: 13px; color: var(--muted); }
 .status-connection { display: inline-flex; align-items: center; gap: 7px; }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warm); }
 .status-end { gap: 16px; }
+.status-execution { min-width: 0; display: flex; align-items: center; gap: 7px; }
+.status-execution-label, .status-execution-state { overflow: hidden; text-overflow: ellipsis; }
+.status-execution progress { width: clamp(60px, 15vw, 200px); height: 5px; flex-shrink: 0; accent-color: var(--accent); }
+.execution-duration { font-variant-numeric: tabular-nums; }
 .version { border-left: 1px solid var(--border); padding-inline-start: 12px; }
 
 .status-dot.online { background: var(--positive); }
@@ -164,6 +168,8 @@ nav button { font-size: 13px; color: var(--muted); }
 }
 .execution-log { margin: 6px 0; padding-inline-start: 30px; }
 .execution-log li { padding: 4px; }
+.statement-diagnostics { margin: 4px 0; padding-inline-start: 18px; color: var(--text); }
+.statement-diagnostics pre { margin: 3px 0; }
 .execution-output pre { margin: 4px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .failed { color: var(--negative); }
 .execution-dialog {

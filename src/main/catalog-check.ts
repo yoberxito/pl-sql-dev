@@ -28,6 +28,7 @@ export function createCatalogTestDriver(outFormat: number): OracleDriver {
           try {
             const tool = tools<Row>(sql, binds, options.autoCommit);
             if (tool) return tool;
+            if (/^CREATE OR REPLACE PROCEDURE\s/i.test(sql)) await new Promise(resolve => setTimeout(resolve, 300));
             const compiled = plsql<Row>(sql, binds, options.autoCommit);
             if (compiled) return compiled;
             const edited = grid.execute<Row>(sql, binds, options);

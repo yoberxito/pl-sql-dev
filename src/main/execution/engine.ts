@@ -2,13 +2,14 @@ import { EventEmitter, once } from 'node:events';
 import { performance } from 'node:perf_hooks';
 import { randomUUID } from 'node:crypto';
 import type {
-  ExecutionOptions, ExecutionPlan, ExecutionResult, SqlBind, SqlCell, SqlSource, StatementResult,
+  ExecutionOptions, ExecutionPlan, ExecutionProgress, ExecutionResult, SqlBind, SqlCell, SqlSource, StatementResult,
 } from '../../shared/execution';
 import type { ConnectionManager } from '../connections/connection-manager';
 import { closeResultSets, oracleErrorCode, type OracleBinds, type OracleExecuteResult, type OracleSession } from '../connections/oracle-driver';
 import { ConnectionError, oracleMessage } from '../errors';
 import { isLob, readLob, lobLimit } from '../grid/values';
 import type { TableEditor } from '../grid/table-editor';
+import type { PlsqlService } from '../plsql/service';
 import { lockedSelectTable, simpleSelectTable } from '../grid/table-ref';
 import { parseSource, type Statement } from './script';
 import type { QueryLibrary } from '../tools/library';
@@ -26,6 +27,7 @@ export interface ExecutionConstants {
 
 interface Job {
   cancelled: boolean;
+  progress?: (state: Omit<ExecutionProgress, 'job'>) => void;
   session?: OracleSession;
   breaking?: Promise<void>;
 }
@@ -50,6 +52,7 @@ export class SqlEngine {
     private readonly constants: ExecutionConstants,
     private readonly library?: Pick<QueryLibrary, 'record'>,
     private readonly tableEditor?: Pick<TableEditor, 'openLocked'>,
+    private readonly plsql?: Pick<PlsqlService, 'packageDiagnostics'>,
   ) {}
 
   preview(source: SqlSource, profile?: string): ExecutionPlan {
@@ -57,7 +60,8 @@ export class SqlEngine {
   }
 
   async run(profileId: string, jobId: string, source: SqlSource, values: SqlBind[], confirmDdl: boolean,
-    options: ExecutionOptions = { captureOutput: false, recordHistory: true }): Promise<ExecutionResult> {
+    options: ExecutionOptions = { captureOutput: false, recordHistory: true },
+    progress?: (state: ExecutionProgress) => void): Promise<ExecutionResult> {
     const parsed = statements(source);
     const details = plan(parsed, this.production(profileId));
     if (details.implicitCommitLines.length && !confirmDdl) {
@@ -75,7 +79,7 @@ export class SqlEngine {
       throw new ConnectionError('Ya hay una ejecución activa en esta sesión.');
     }
 
-    const job: Job = { cancelled: false };
+    const job: Job = { cancelled: false, progress: progress && (state => progress({ job: jobId, ...state })) };
     this.jobs.set(jobId, job);
     this.profiles.add(profileId);
     try {
@@ -190,6 +194,8 @@ export class SqlEngine {
     const budget: PreviewBudget = { rows: 600, characters: 750_000 };
     for (const statement of script) {
       if (job.cancelled) break;
+      const previous = results.length;
+      job.progress?.({ completed: results.length, total: script.length, line: statement.line });
       const time = performance.now();
       const info = { line: statement.line, verb: statement.verb, implicitCommit: statement.implicitCommit };
       const maxRows = Math.max(1, Math.min(budget.rows, rowLimit) + 1);
@@ -213,24 +219,47 @@ export class SqlEngine {
           results.push({ ...info, elapsedMs: elapsed(time), status: 'cancelled' });
           break;
         }
+        const diagnostics = statement.verb === 'CREATE' && this.plsql
+          ? await this.readPackageDiagnostics(session, job, statement.text) : undefined;
+        const hasErrors = diagnostics?.diagnostics.some(item => item.severity === 'ERROR');
         results.push({
-          ...info, ...preview,
-          table: preview.columns && !job.cancelled ? await this.tableRef(session, statement.text) : undefined, elapsedMs: elapsed(time), status: 'ok',
+          ...info, ...preview, ...diagnostics,
+          table: preview.columns && !job.cancelled ? await this.tableRef(session, statement.text) : undefined, elapsedMs: elapsed(time),
+          status: job.cancelled ? 'cancelled' : hasErrors ? 'error' : 'ok',
           message: preview.message,
           readOnlyReason: locked ? 'Oracle no proporcionó una tabla local con clave primaria o ROWID verificable.' : undefined,
         });
+        if (hasErrors) break;
       } catch (error) {
         job.session = undefined;
         const cancelled = oracleErrorCode(error) === 'ORA-01013';
         job.cancelled ||= cancelled;
-        results.push({ ...info, elapsedMs: elapsed(time), status: cancelled ? 'cancelled' : 'error', message: oracleMessage(error) });
+        const diagnostics = !cancelled && oracleErrorCode(error) === 'ORA-24344'
+          ? await this.readPackageDiagnostics(session, job, statement.text) : undefined;
+        results.push({ ...info, ...diagnostics, elapsedMs: elapsed(time), status: cancelled ? 'cancelled' : 'error', message: oracleMessage(error) });
         break;
       } finally {
         job.session = undefined;
         await job.breaking?.catch(() => undefined);
+        const finished = results.length > previous ? results.at(-1) : undefined;
+        if (finished && job.progress) {
+          const { line, verb, status, elapsedMs, message, implicitCommit, diagnostics, objectLabel } = finished;
+          job.progress({ completed: results.length, total: script.length, line,
+            finished: { line, verb, status, elapsedMs, message, implicitCommit, diagnostics, objectLabel } });
+        }
       }
     }
     return { elapsedMs: elapsed(started), statements: results, cancelled: job.cancelled };
+  }
+
+  private async readPackageDiagnostics(session: OracleSession, job: Job, sql: string) {
+    if (!this.plsql || job.cancelled) return undefined;
+    try {
+      const plsql = this.plsql;
+      return await this.call(session, job, () => plsql.packageDiagnostics(session, sql));
+    } catch {
+      return undefined;
+    }
   }
 
   private production(profileId: string): boolean {

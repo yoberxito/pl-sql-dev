@@ -1,8 +1,8 @@
 import { oracleSqlTokens } from '../../../shared/oracle-sql';
+export { findPackageRoutine, packageRoutines, type PackageRoutine, type PackageRoutineTarget } from '../../../shared/oracle-routines';
 
 export type PackagePart = 'spec' | 'body';
 export interface PackageDeclaration { kind: PackagePart; offset: number; bare: boolean }
-export interface PackageRoutine { name: string; offset: number }
 const identifier = /^(?:"(?:""|[^"])+"|[A-Za-z][\w$#]*)$/;
 const declarationClauses = new Set(['AS', 'IS', 'WRAPPED', 'AUTHID', 'ACCESSIBLE', 'DEFAULT', 'SHARING']);
 const createPrefix = 'CREATE OR REPLACE ';
@@ -63,18 +63,6 @@ function readDeclaration(text: string, offset: number, bare: boolean): PackageDe
 
 function isComment(token: string): boolean {
   return token.startsWith('--') || token.startsWith('/*');
-}
-
-export function packageRoutines(text: string): PackageRoutine[] {
-  const routines: PackageRoutine[] = [];
-  let offset: number | undefined;
-  for (const match of text.matchAll(oracleSqlTokens)) {
-    const token = match[0];
-    if (isComment(token)) continue;
-    if (offset !== undefined && identifier.test(token)) routines.push({ name: token, offset });
-    offset = /^(?:PROCEDURE|FUNCTION)$/i.test(token) ? match.index : undefined;
-  }
-  return routines;
 }
 
 export function packageExecutionText(text: string, cursor: number): { text: string; cursor: number } {

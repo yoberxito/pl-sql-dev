@@ -22,6 +22,22 @@ function normalize(name: string): string {
   return name.startsWith('"') ? name.slice(1, -1).replaceAll('""', '"') : name.toUpperCase();
 }
 
+export function packageDefinitionRef(source: string): Omit<PlsqlRef, 'owner'> & { owner?: string } | undefined {
+  const tokens = headerTokens(source);
+  const word = (index: number) => tokens[index]?.value.toUpperCase();
+  if (word(0) !== 'CREATE') return undefined;
+  let cursor = word(1) === 'OR' && word(2) === 'REPLACE' ? 3 : 1;
+  if (word(cursor) === 'EDITIONABLE' || word(cursor) === 'NONEDITIONABLE') cursor++;
+  if (word(cursor++) !== 'PACKAGE') return undefined;
+  const kind = word(cursor) === 'BODY' ? 'PACKAGE BODY' : 'PACKAGE';
+  if (kind === 'PACKAGE BODY') cursor++;
+  const first = tokens[cursor++]?.value;
+  if (!first || !identifier.test(first)) return undefined;
+  if (word(cursor++) !== '.') return { kind, name: normalize(first) };
+  const name = tokens[cursor]?.value;
+  return name && identifier.test(name) ? { kind, owner: normalize(first), name: normalize(name) } : undefined;
+}
+
 export function revision(source: string): string {
   return createHash('sha256').update(source).digest('hex');
 }

@@ -23,8 +23,8 @@ export const routines = `
 
 export const argumentsByObject = `
   SELECT subprogram_id AS "id", argument_name AS "name", position AS "position",
-         data_type AS "type", in_out AS "direction", defaulted AS "defaulted", type_owner AS "typeOwner"
+         data_type AS "type", in_out AS "direction", defaulted AS "defaulted", type_owner AS "typeOwner", type_name AS "typeName"
   FROM sys.all_arguments
   WHERE owner=:owner AND data_level=0
-    AND ((:kind='PACKAGE' AND package_name=:name) OR (:kind='PROCEDURE' AND package_name IS NULL AND object_name=:name))
+    AND ((:kind='PACKAGE' AND package_name=:name) OR (:kind IN ('PROCEDURE','FUNCTION') AND package_name IS NULL AND object_name=:name))
   ORDER BY subprogram_id, sequence`;

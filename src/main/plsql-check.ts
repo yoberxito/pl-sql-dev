@@ -8,10 +8,10 @@ import * as queries from './plsql/queries';
 export function createPlsqlFixture(owner: string) {
   const procedure = 'PROCEDURE DEMO_PROCEDURE';
   const body = new Map([
-    ['PACKAGE', 'PACKAGE DEMO_PACKAGE AS PROCEDURE CALC; END;'],
-    ['PACKAGE BODY', 'PACKAGE BODY DEMO_PACKAGE AS\n  PROCEDURE PRIVATE_CALC IS BEGIN NULL; END;\n  PROCEDURE CALC IS BEGIN PRIVATE_CALC; END;\nEND;'],
+    ['PACKAGE', 'PACKAGE DEMO_PACKAGE AS PROCEDURE CALC; FUNCTION GET_VALUE RETURN NUMBER; END;'],
+    ['PACKAGE BODY', 'PACKAGE BODY DEMO_PACKAGE AS\n  PROCEDURE PRIVATE_CALC IS BEGIN NULL; END;\n  PROCEDURE CALC IS BEGIN PRIVATE_CALC; END;\n  FUNCTION GET_VALUE RETURN NUMBER IS BEGIN RETURN 1; END;\nEND;'],
     ['PROCEDURE', procedure + '(P_IN IN VARCHAR2, P_OUT OUT NUMBER, P_COUNT IN OUT NUMBER) AS\nBEGIN\n  NULL;\nEND;'],
-    ['FUNCTION', 'FUNCTION DEMO_FUNCTION RETURN NUMBER IS BEGIN RETURN 1; END;'],
+    ['FUNCTION', 'FUNCTION DEMO_FUNCTION(P_VALUE IN NUMBER) RETURN NUMBER IS BEGIN RETURN P_VALUE; END;'],
     ['TRIGGER', 'TRIGGER DEMO_TRIGGER BEFORE INSERT ON EMPLOYEES BEGIN NULL; END;'],
   ]);
   const argument = (id: number, name: string | null, position: number, type: string | null, direction: string, defaulted = 'N') =>
@@ -37,6 +37,10 @@ export function createPlsqlFixture(owner: string) {
       if (sql === queries.routines) return rows(binds.kind === 'PROCEDURE'
         ? [{ id: 1, name, overload: null }]
         : [{ id: 1, name: 'CALC', overload: null }, { id: 2, name: 'GET_VALUE', overload: null }]);
+      if (binds.kind === 'FUNCTION') return rows([
+        argument(1, null, 0, 'NUMBER', 'OUT'),
+        argument(1, 'P_VALUE', 1, 'NUMBER', 'IN'),
+      ]);
       return rows(binds.kind === 'PROCEDURE' ? [
         argument(1, 'P_IN', 1, 'VARCHAR2', 'IN'),
         argument(1, 'P_OUT', 2, 'NUMBER', 'OUT'),
@@ -50,6 +54,13 @@ export function createPlsqlFixture(owner: string) {
       assert.equal(ddl[1], owner);
       body.set('PROCEDURE', procedure + ddl[2]);
       if (ddl[2].includes('DIAGNOSTIC_TEST')) throw oracleError('ORA-24344');
+      return {};
+    }
+    const packageBody = sql.match(/^CREATE OR REPLACE PACKAGE BODY HR\.DEMO_PACKAGE([\s\S]*)$/i);
+    if (packageBody) {
+      assert.equal(autoCommit, false);
+      body.set('PACKAGE BODY', 'PACKAGE BODY DEMO_PACKAGE' + packageBody[1]);
+      if (packageBody[1].includes('DIAGNOSTIC_TEST')) throw oracleError('ORA-24344');
       return {};
     }
     if (sql.includes(`"${owner}"."DEMO_PROCEDURE"(`)) {
@@ -85,7 +96,37 @@ export async function verifyPlsql(window: BrowserWindow): Promise<void> {
   await window.webContents.insertText('PROCEDURE DEMO_PROCEDURE(P_IN IN VARCHAR2, P_OUT OUT NUMBER, P_COUNT IN OUT NUMBER) AS\nBEGIN\n  P_OUT := 12345678901234567890;\n  P_COUNT := P_COUNT + 1;\nEND;');
   await window.webContents.executeJavaScript(`(${verifyPlsqlEditor.toString()})('compile')`);
   await window.webContents.executeJavaScript(`(${verifyPackageTab.toString()})()`);
+  await window.webContents.executeJavaScript(`(${verifyScriptDiagnostics.toString()})()`);
   console.log('OK: ALL_SOURCE, compilación, ALL_ERRORS, navegación Monaco y ejecución PL/SQL con IN, OUT e IN OUT');
+}
+
+async function verifyScriptDiagnostics(): Promise<void> {
+  const api = window.sqlStudio!;
+  const profiles = await api.connections.list();
+  const profile = profiles.ok && profiles.value.find(item => item.connected && item.username === 'HR');
+  if (!profile) throw new Error('Falta la sesión para compilar el paquete de prueba');
+  const job = crypto.randomUUID();
+  const log: Array<import('../shared/execution').ExecutionLogEntry> = [];
+  const unsubscribe = api.execution.onProgress(progress => {
+    if (progress.job === job && progress.finished) log.push(progress.finished);
+  });
+  try {
+    const text = [
+      'CREATE OR REPLACE PACKAGE HR.DEMO_PACKAGE AS PROCEDURE CALC; END;', '/',
+      'CREATE OR REPLACE PACKAGE BODY HR.DEMO_PACKAGE AS', 'PROCEDURE CALC IS BEGIN',
+      '  DIAGNOSTIC_TEST;', 'END;', 'END;', '/',
+    ].join('\n');
+    const result = await api.execution.run(profile.id, job, { text, mode: 'script', cursor: 0, firstLine: 1 }, [], true);
+    if (!result.ok || result.value.statements[0]?.status !== 'ok' || result.value.statements[1]?.status !== 'error'
+      || result.value.statements[1].diagnostics?.[0]?.nearbyRoutine !== 'CALC') {
+      throw new Error('No se conservaron los diagnósticos del paquete ejecutado como script');
+    }
+    if (log.length !== 2 || log[0].status !== 'ok' || log[1].diagnostics?.[0]?.nearbyRoutine !== 'CALC') {
+      throw new Error('El registro en vivo no entregó por separado la especificación y el error del cuerpo');
+    }
+  } finally {
+    unsubscribe();
+  }
 }
 
 async function verifyPackageTab(): Promise<void> {
@@ -116,6 +157,29 @@ async function verifyPackageTab(): Promise<void> {
   }
   button('Especificación', nav)?.click();
   await waitFor(() => button('Especificación', nav)?.classList.contains('accent'), 'No se pudo volver a la especificación');
+
+  const catalog = document.querySelector('sql-studio-catalog')!;
+  if (catalog.querySelector('[aria-label="Desglose de DEMO_PACKAGE"]')) throw new Error('Se mostró el desglose antes de expandir');
+  (await waitFor(() => button('DEMO_PACKAGE', catalog), 'Falta el nodo del paquete')).click();
+  const outline = await waitFor(() => catalog.querySelector('[aria-label="Desglose de DEMO_PACKAGE"]'), 'No se desplegó el paquete');
+  const privateMember = await waitFor(() => button('PRIVATE_CALC', outline), 'No se listó la rutina privada');
+  if (!button('GET_VALUE', outline) || !button('Especificación', outline) || !button('Cuerpo', outline)) {
+    throw new Error('Faltan fuentes o funciones en el desglose del paquete');
+  }
+  privateMember.click();
+  await waitFor(() => button('Cuerpo', nav)?.classList.contains('accent') && document.body.innerText.includes('Lín. 2, col. 3'),
+    'El explorador no llevó al código de la rutina');
+
+  const functions = await waitFor(() => button('Funciones', catalog), 'Falta la categoría de funciones');
+  if (functions.getAttribute('aria-expanded') !== 'true') functions.click();
+  (await waitFor(() => button('DEMO_FUNCTION', catalog), 'Falta la función independiente')).click();
+  const independent = await waitFor(() => catalog.querySelector('[aria-label="Desglose de DEMO_FUNCTION"]'),
+    'No se desplegó la función independiente');
+  await waitFor(() => independent.textContent?.includes('P_VALUE') && independent.textContent.includes('Retorno'),
+    'Faltan el parámetro y el retorno de la función');
+  button('Código fuente', independent)?.click();
+  await waitFor(() => document.querySelector('.tab.active')?.textContent?.includes('DEMO_FUNCTION'),
+    'El explorador no abrió el código de la función');
 }
 
 async function verifyPlsqlIpc(): Promise<void> {
@@ -125,6 +189,10 @@ async function verifyPlsqlIpc(): Promise<void> {
   if (!profile) throw new Error('Falta la conexión para PL/SQL');
   const api = desktop.plsql;
   const procedure = { owner: 'HR', name: 'DEMO_PROCEDURE', kind: 'PROCEDURE' } as const;
+  const details = await api.routineDetails(profile, { ...procedure, kind: 'FUNCTION', name: 'DEMO_FUNCTION' });
+  if (!details.ok || details.value.returnType !== 'NUMBER' || details.value.arguments[0]?.name !== 'P_VALUE') {
+    throw new Error('ALL_ARGUMENTS no distinguió parámetros del retorno de una función');
+  }
   for (const kind of ['PACKAGE', 'PACKAGE BODY', 'PROCEDURE', 'FUNCTION', 'TRIGGER'] as const) {
     const name = kind === 'PACKAGE BODY' ? 'DEMO_PACKAGE' : `DEMO_${kind}`;
     const loaded = await api.load(profile, { ...procedure, name, kind });
@@ -182,6 +250,8 @@ async function verifyPlsqlEditor(stage: 'open' | 'compile'): Promise<void> {
   await waitFor(() => document.querySelector('.tab.active .unsaved'), 'Monaco no registró la edición del fuente');
   (await waitFor(() => button('Compilar objeto'), 'Falta la opción para compilar')).click();
   (await waitFor(() => button('Confirmar y compilar'), 'Falta la confirmación DDL')).click();
+  await waitFor(() => document.querySelector('.status-execution-state')?.textContent?.includes('33 % de etapas'),
+    'No se mostró el avance por etapas durante la compilación');
   await waitFor(() => document.querySelector('.editor-status')?.textContent?.includes('VALID · 0 errores'), 'No se actualizó el estado de compilación');
   (await waitFor(() => button('Ejecutar procedimiento…'), 'Falta la opción para abrir el ejecutor')).click();
   for (const [position, value] of [[1, "Texto ' con comillas"], [3, '7']] as const) {

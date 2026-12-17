@@ -1,5 +1,19 @@
 # Notas de versión
 
+## SQL Studio 0.2.8
+
+- Muestra la preparación del SQL, el progreso por etapas de compilación y el registro en vivo de las sentencias.
+- Incluye en **Mensajes** los diagnósticos de Oracle al compilar paquetes mediante un script, con la rutina más cercana a cada línea de error.
+
+## SQL Studio 0.2.7
+
+- Muestra la actividad y el tiempo de ejecución en la barra de estado, con avance por sentencia en los scripts SQL.
+
+## SQL Studio 0.2.6
+
+- Despliega la especificación, el cuerpo y las rutinas de los paquetes desde el explorador lateral.
+- Muestra los parámetros y el retorno de las funciones independientes, con acceso directo al código fuente.
+
 ## SQL Studio 0.2.5
 
 - Abre, guarda y ejecuta paquetes PL/SQL desde archivos `.pck` locales.

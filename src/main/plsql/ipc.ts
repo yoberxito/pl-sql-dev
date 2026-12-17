@@ -1,15 +1,20 @@
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
-import { isPlsqlKind, PLSQL_CHANNELS, type PlsqlRef, type PlsqlTab, type RoutineValue } from '../../shared/plsql';
+import { isPlsqlKind, PLSQL_CHANNELS, type CompileProgress, type PlsqlRef, type PlsqlTab, type RoutineValue } from '../../shared/plsql';
 import { ConnectionError, readFlag, readId } from '../connections/validation';
-import { createIpcHandler } from '../ipc';
+import { createIpcHandler, ipcNotifier } from '../ipc';
 import type { PlsqlService } from './service';
 
 export function registerPlsqlIpc(service: PlsqlService, authorize: (event: IpcMainInvokeEvent) => BrowserWindow): void {
   const handle = createIpcHandler(authorize);
   handle(PLSQL_CHANNELS.load, 2, (_window, [profile, ref]) => service.load(readId(profile), reference(ref)));
-  handle(PLSQL_CHANNELS.compile, 5, (_window, [profile, ref, saved, text, confirmed]) =>
-    service.compile(readId(profile), reference(ref), readRevision(saved), sourceText(text), readFlag(confirmed)));
+  handle(PLSQL_CHANNELS.compile, 6, (window, [profile, ref, saved, text, confirmed, request]) => {
+    const job = request === undefined ? undefined : readId(request);
+    const notify = ipcNotifier<CompileProgress>(window, PLSQL_CHANNELS.compileProgress);
+    return service.compile(readId(profile), reference(ref), readRevision(saved), sourceText(text), readFlag(confirmed),
+      job === undefined ? undefined : phase => notify({ job, phase }));
+  });
   handle(PLSQL_CHANNELS.routines, 2, (_window, [profile, ref]) => service.routines(readId(profile), reference(ref)));
+  handle(PLSQL_CHANNELS.routineDetails, 2, (_window, [profile, ref]) => service.routineDetails(readId(profile), reference(ref)));
   handle(PLSQL_CHANNELS.invoke, 7, (_window, [profile, ref, routine, signature, parameters, capture, confirmed]) =>
     service.invoke(readId(profile), reference(ref), position(routine), readRevision(signature), readValues(parameters), readFlag(capture), readFlag(confirmed)));
 }

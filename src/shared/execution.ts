@@ -1,10 +1,12 @@
 import type { DbmsOutput } from './tools';
 import type { TableGrid, TableRef } from './grid';
 import type { ConnectionResult } from './connections';
+import type { PlsqlDiagnostic } from './plsql';
 
 export const EXECUTION_CHANNELS = {
   preview: 'execution:preview',
   run: 'execution:run',
+  progress: 'execution:progress',
   cancel: 'execution:cancel',
   more: 'execution:more',
   closeResults: 'execution:close-results',
@@ -53,12 +55,17 @@ export interface StatementResult {
   outBinds?: Record<string, SqlCell | SqlCell[]>;
   message?: string;
   implicitCommit?: boolean;
+  diagnostics?: PlsqlDiagnostic[];
+  objectLabel?: string;
 }
 
 export interface ExecutionOptions {
   captureOutput: boolean;
   recordHistory: boolean;
 }
+
+export type ExecutionLogEntry = Pick<StatementResult, 'line' | 'verb' | 'elapsedMs' | 'status' | 'message' | 'implicitCommit' | 'diagnostics' | 'objectLabel'>;
+export interface ExecutionProgress { job: string; completed: number; total: number; line: number; finished?: ExecutionLogEntry }
 
 export interface ExecutionResult {
   output?: DbmsOutput;
@@ -71,6 +78,7 @@ export interface ExecutionResult {
 export interface ExecutionApi {
   preview(source: SqlSource, profile?: string): Promise<ConnectionResult<ExecutionPlan>>;
   run(profile: string, job: string, source: SqlSource, binds: SqlBind[], confirmDdl: boolean, options?: ExecutionOptions): Promise<ConnectionResult<ExecutionResult>>;
+  onProgress(listener: (progress: ExecutionProgress) => void): () => void;
   cancel(job: string): Promise<ConnectionResult<boolean>>;
   more(cursor: string): Promise<ConnectionResult<ResultPage<SqlCell[]>>>;
   closeResults(cursor: string): Promise<ConnectionResult<void>>;

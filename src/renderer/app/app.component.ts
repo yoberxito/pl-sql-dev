@@ -12,6 +12,7 @@ import { ToolsComponent } from './tools/tools.component';
 import { DbmsOutputComponent } from './tools/dbms-output.component';
 import { ResultGridComponent } from './grid/result-grid.component';
 import { ExecutionUi } from './execution/execution-ui';
+import { ExecutionActivity } from './execution/execution-activity';
 import { SqlWorkbenchComponent } from './editor/sql-workbench.component';
 import { ConnectionsComponent } from './connections/connections.component';
 import {
@@ -46,6 +47,7 @@ export class AppComponent implements OnInit {
   readonly output = signal<'results' | 'messages' | 'dbms'>('results');
   readonly cursor = signal({ line: 1, column: 1, active: false });
   readonly execution = inject(ExecutionUi);
+  readonly executionActivity = inject(ExecutionActivity);
   readonly toggleToolOption = (value: boolean) => !value;
   readonly tableBrowse = signal<{ profile: string; table: TableRef } | undefined>(undefined);
   private readonly resultGrid = viewChild(ResultGridComponent);
@@ -91,6 +93,13 @@ export class AppComponent implements OnInit {
     this.tableBrowse.set(undefined);
     this.showResults();
     if (await this.execution.prepare(profile.id, this.profileName(profile.id) ?? profile.name, source)) dialog.showModal();
+  }
+
+  confirmExecution(dialog: HTMLDialogElement): void {
+    const ddl = this.execution.prepared()?.plan.implicitCommitLines.length;
+    if (!this.execution.confirm()) return;
+    if (ddl) this.output.set('messages');
+    dialog.close();
   }
 
   profileName(id: string): string | undefined {

@@ -3,10 +3,10 @@ import { contextBridge, ipcRenderer } from 'electron';
 import { CATALOG_CHANNELS } from '../shared/catalog';
 import { CONNECTION_CHANNELS } from '../shared/connections';
 import { EDITOR_CHANNELS } from '../shared/editor';
-import { EXECUTION_CHANNELS } from '../shared/execution';
+import { EXECUTION_CHANNELS, type ExecutionProgress } from '../shared/execution';
 import { GRID_CHANNELS } from '../shared/grid';
 import { TRANSFER_CHANNELS } from '../shared/transfer';
-import { PLSQL_CHANNELS } from '../shared/plsql';
+import { PLSQL_CHANNELS, type CompileProgress } from '../shared/plsql';
 import { GET_APP_INFO, type DesktopApi } from '../shared/desktop-api';
 
 const desktop: DesktopApi = {
@@ -35,9 +35,15 @@ const desktop: DesktopApi = {
   },
   plsql: {
     load: (profile, ref) => ipcRenderer.invoke(PLSQL_CHANNELS.load, profile, ref),
-    compile: (profile, ref, revision, source, confirmed) =>
-      ipcRenderer.invoke(PLSQL_CHANNELS.compile, profile, ref, revision, source, confirmed),
+    compile: (profile, ref, revision, source, confirmed, job) =>
+      ipcRenderer.invoke(PLSQL_CHANNELS.compile, profile, ref, revision, source, confirmed, job),
+    onCompileProgress: listener => {
+      const receive = (_event: Electron.IpcRendererEvent, progress: CompileProgress) => listener(progress);
+      ipcRenderer.on(PLSQL_CHANNELS.compileProgress, receive);
+      return () => ipcRenderer.removeListener(PLSQL_CHANNELS.compileProgress, receive);
+    },
     routines: (profile, ref) => ipcRenderer.invoke(PLSQL_CHANNELS.routines, profile, ref),
+    routineDetails: (profile, ref) => ipcRenderer.invoke(PLSQL_CHANNELS.routineDetails, profile, ref),
     invoke: (profile, ref, id, signature, values, capture = false, confirmed = false) => ipcRenderer.invoke(PLSQL_CHANNELS.invoke, profile, ref, id, signature, values, capture, confirmed),
   },
   transfer: {
@@ -52,6 +58,11 @@ const desktop: DesktopApi = {
     preview: (source, profile) => ipcRenderer.invoke(EXECUTION_CHANNELS.preview, source, profile),
     run: (profile, job, source, binds, confirmed, options = { captureOutput: false, recordHistory: true }) =>
       ipcRenderer.invoke(EXECUTION_CHANNELS.run, profile, job, source, binds, confirmed, options),
+    onProgress: listener => {
+      const receive = (_event: Electron.IpcRendererEvent, progress: ExecutionProgress) => listener(progress);
+      ipcRenderer.on(EXECUTION_CHANNELS.progress, receive);
+      return () => ipcRenderer.removeListener(EXECUTION_CHANNELS.progress, receive);
+    },
     cancel: job => ipcRenderer.invoke(EXECUTION_CHANNELS.cancel, job),
     more: cursor => ipcRenderer.invoke(EXECUTION_CHANNELS.more, cursor),
     closeResults: cursor => ipcRenderer.invoke(EXECUTION_CHANNELS.closeResults, cursor),

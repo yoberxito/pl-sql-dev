@@ -182,11 +182,12 @@ app.whenReady().then(async () => {
   const catalog = new OracleCatalog(manager, driver.OUT_FORMAT_OBJECT);
   app.on('will-quit', () => library.close());
   const tableEditor = new TableEditor(manager, driver);
-  const execution = new SqlEngine(manager, driver, library, tableEditor);
+  const plsql = new PlsqlService(manager, driver);
+  const execution = new SqlEngine(manager, driver, library, tableEditor, plsql);
   registerToolsIpc(new OracleTools(manager, catalog, driver.OUT_FORMAT_OBJECT), library, authorize);
   registerExecutionIpc(execution, authorize);
   registerGridIpc(tableEditor, authorize);
-  registerPlsqlIpc(new PlsqlService(manager, driver), authorize);
+  registerPlsqlIpc(plsql, authorize);
   const importFiles = new ImportFiles();
   registerTransferIpc(importFiles, new TableImporter(manager, importFiles, driver), driver, authorize,
     smokeTest ? await createTransferTestPicker(profilesDirectory) : undefined);

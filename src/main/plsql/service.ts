@@ -1,12 +1,13 @@
 import { performance } from 'node:perf_hooks';
 import type {
-  CompileResult, PlsqlDiagnostic, PlsqlRef, PlsqlSource, Routine, RoutineArgument, RoutineResult, RoutineValue,
+  CompilePhase, CompileResult, PlsqlDiagnostic, PlsqlRef, PlsqlSource, Routine, RoutineArgument, RoutineDetails, RoutineResult, RoutineValue,
 } from '../../shared/plsql';
 import type { ConnectionManager } from '../connections/connection-manager';
 import { closeResultSets, describeOracleError, oracleErrorCode, type OracleBinds, type OracleSession } from '../connections/oracle-driver';
 import { ConnectionError } from '../connections/validation';
 import type { GridConstants } from '../grid/values';
-import { compileDefinition, definitionHeader, revision } from './definition';
+import { compileDefinition, definitionHeader, packageDefinitionRef, revision } from './definition';
+import { packageRoutines } from '../../shared/oracle-routines';
 import * as queries from './queries';
 import { oracleMessage } from '../errors';
 import { captureOutput, type OutputConstants } from '../tools/output';
@@ -22,6 +23,7 @@ interface ArgRow {
   direction: string;
   defaulted: string;
   typeOwner: string | null;
+  typeName?: string | null;
 }
 
 export class PlsqlService {
@@ -31,9 +33,28 @@ export class PlsqlService {
     return this.use(profile, session => this.readSource(session, ref));
   }
 
-  compile(profile: string, ref: PlsqlRef, saved: string, text: string, confirmed: boolean): Promise<CompileResult> {
+  async packageDiagnostics(session: OracleSession, sql: string): Promise<{ objectLabel: string; diagnostics: PlsqlDiagnostic[] } | undefined> {
+    const target = packageDefinitionRef(sql);
+    if (!target) return undefined;
+    const schema = target.owner ? undefined : await session.execute<[string]>(
+      "SELECT SYS_CONTEXT('USERENV','CURRENT_SCHEMA') FROM sys.dual", {},
+      { outFormat: this.driver.OUT_FORMAT_ARRAY, maxRows: 1, autoCommit: false },
+    );
+    const owner = target.owner ?? schema?.rows?.[0]?.[0];
+    if (!owner) return undefined;
+    const ref = { ...target, owner };
+    const objectLabel = `${owner}.${target.name} · ${target.kind === 'PACKAGE BODY' ? 'Cuerpo' : 'Especificación'}`;
+    const diagnostics = await this.rows<PlsqlDiagnostic>(session, queries.errors, ref, 2000);
+    if (!diagnostics.length) return { objectLabel, diagnostics };
+    const source = await this.readSource(session, ref, false).catch(() => undefined);
+    return { objectLabel, diagnostics: source?.editable ? labelNearbyRoutines(source.source, diagnostics) : diagnostics };
+  }
+
+  compile(profile: string, ref: PlsqlRef, saved: string, text: string, confirmed: boolean,
+    progress?: (phase: CompilePhase) => void): Promise<CompileResult> {
     if (!confirmed) throw new ConnectionError('Confirma el COMMIT implícito antes de compilar.');
     return this.use(profile, async session => {
+      progress?.('checking');
       const before = await this.readSource(session, ref, false);
       if (!before.editable) throw new ConnectionError('La definición es de solo lectura.');
       if (before.revision !== saved) throw new ConnectionError('Oracle tiene una versión más reciente. Recarga el objeto antes de compilar.');
@@ -47,6 +68,7 @@ export class PlsqlService {
       }
       const sql = compileDefinition(text, ref, editionable);
       const started = performance.now();
+      progress?.('compiling');
       try {
         await session.execute(sql, {}, this.options(1));
       } catch (error) {
@@ -55,6 +77,7 @@ export class PlsqlService {
         }
       }
 
+      progress?.('reading');
       try {
         const object = await this.readSource(session, ref);
         return { object, elapsedMs: elapsed(started) };
@@ -66,6 +89,17 @@ export class PlsqlService {
 
   routines(profile: string, ref: PlsqlRef): Promise<Routine[]> {
     return this.use(profile, session => this.readRoutines(session, ref));
+  }
+
+  routineDetails(profile: string, ref: PlsqlRef): Promise<RoutineDetails> {
+    if (ref.kind !== 'PROCEDURE' && ref.kind !== 'FUNCTION') throw new ConnectionError('Selecciona una función o un procedimiento independiente.');
+    return this.use(profile, async session => {
+      const rows = await this.rows<ArgRow>(session, queries.argumentsByObject, { ...ref }, 1001);
+      if (rows.length > 1000) throw new ConnectionError('La rutina supera el límite de parámetros visibles.');
+      const result = ref.kind === 'FUNCTION' ? rows.find(row => row.position === 0) : undefined;
+      const argumentsList = rows.filter(row => row.position > 0).map(row => ({ ...routineArgument(row), type: argumentType(row) }));
+      return { arguments: argumentsList, returnType: result ? argumentType(result) : undefined };
+    });
   }
 
   invoke(profile: string, ref: PlsqlRef, id: number, signature: string, values: RoutineValue[], capture = false, confirmed = false): Promise<RoutineResult> {
@@ -110,7 +144,9 @@ export class PlsqlService {
     catch { editable = false; }
     const status = (await this.rows<{ status: string }>(session, queries.status, { ...ref }, 1))[0]?.status ?? 'UNKNOWN';
     const items = diagnostics ? await this.rows<PlsqlDiagnostic>(session, queries.errors, { ...ref }, 2000) : [];
-    return { source, revision: revision(source), editable, status, diagnostics: items };
+    const packageSource = ref.kind === 'PACKAGE' || ref.kind === 'PACKAGE BODY';
+    return { source, revision: revision(source), editable, status,
+      diagnostics: editable && packageSource ? labelNearbyRoutines(source, items) : items };
   }
 
   private async readRoutines(session: OracleSession, ref: PlsqlRef): Promise<Routine[]> {
@@ -131,15 +167,7 @@ export class PlsqlService {
       const metadata = groups.get(item.id) ?? [];
       // Older releases represent a no-argument procedure with a null placeholder at position zero.
       if (metadata.some(arg => arg.position === 0 && arg.type !== null)) return [];
-      const argumentsList: RoutineArgument[] = metadata.filter(arg => arg.position > 0).map(arg => {
-        const type = (arg.type ?? '').replace(/^TIMESTAMP\([0-9]+\)$/, 'TIMESTAMP');
-        return {
-          name: arg.name ?? '', position: arg.position, type: type || 'DESCONOCIDO',
-          direction: arg.direction === 'IN/OUT' || arg.direction === 'IN OUT' ? 'IN OUT' : arg.direction === 'OUT' ? 'OUT' : 'IN',
-          defaulted: arg.defaulted === 'Y',
-          supported: !!arg.name && !arg.typeOwner && Object.hasOwn(scalarTypes, type) && ['IN', 'OUT', 'IN/OUT', 'IN OUT'].includes(arg.direction),
-        };
-      });
+      const argumentsList = metadata.filter(arg => arg.position > 0).map(routineArgument);
       return [{ ...item, signature: revision(JSON.stringify([item, argumentsList])), arguments: argumentsList, executable: argumentsList.length <= 128 && argumentsList.every(item => item.supported) }];
     });
   }
@@ -159,6 +187,34 @@ export class PlsqlService {
       throw new ConnectionError(oracleMessage(error));
     }
   }
+}
+
+function labelNearbyRoutines(source: string, diagnostics: PlsqlDiagnostic[]): PlsqlDiagnostic[] {
+  if (!diagnostics.some(item => item.line > 0)) return diagnostics;
+  const starts = [0];
+  for (const newline of source.matchAll(/\r\n|\r|\n/g)) starts.push(newline.index + newline[0].length);
+  const routines = packageRoutines(source).reverse();
+  return diagnostics.map(item => {
+    const start = starts[item.line - 1];
+    if (start === undefined) return item;
+    const offset = start + Math.max(0, item.column - 1);
+    const nearby = routines.find(routine => routine.offset <= offset);
+    return nearby ? { ...item, nearbyRoutine: nearby.name } : item;
+  });
+}
+
+function argumentType(arg: ArgRow): string {
+  return arg.typeOwner && arg.typeName ? `${arg.typeOwner}.${arg.typeName}` : arg.type || 'DESCONOCIDO';
+}
+
+function routineArgument(arg: ArgRow): RoutineArgument {
+  const type = (arg.type ?? '').replace(/^TIMESTAMP\([0-9]+\)$/, 'TIMESTAMP');
+  return {
+    name: arg.name ?? '', position: arg.position, type: type || 'DESCONOCIDO',
+    direction: arg.direction === 'IN/OUT' || arg.direction === 'IN OUT' ? 'IN OUT' : arg.direction === 'OUT' ? 'OUT' : 'IN',
+    defaulted: arg.defaulted === 'Y',
+    supported: !!arg.name && !arg.typeOwner && Object.hasOwn(scalarTypes, type) && ['IN', 'OUT', 'IN/OUT', 'IN OUT'].includes(arg.direction),
+  };
 }
 
 function elapsed(started: number): number {

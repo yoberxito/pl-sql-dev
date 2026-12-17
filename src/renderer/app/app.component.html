@@ -164,32 +164,51 @@
           </div>
         } @else if (execution.result() || execution.busy() || execution.message()) {
           <div class="execution-output">
+            @let run = execution.result();
+            @let progress = execution.progress();
             <div class="execution-summary" role="status">
               <strong>{{ execution.profileLabel() }}</strong>
-              @if (execution.result(); as run) {
+              @if (run) {
                 <span>{{ run.statements.length }} completadas o intentadas · {{ run.elapsedMs }} ms
                   @if (run.cancelled) { · Ejecución cancelada }
                   @if (run.historyWarning) { · {{ run.historyWarning }} }
                 </span>
               } @else if (execution.busy()) {
-                <span>{{ execution.cancelling() ? 'Solicitando cancelación…' : 'Procesando…' }}</span>
+                <span>
+                  @if (execution.cancelling()) { Solicitando cancelación… }
+                  @else if (progress) {
+                    {{ progress.completed }} de {{ progress.total }} sentencias · esperando a Oracle en la línea {{ progress.line }}
+                  } @else if (execution.job()) { En cola para ejecutar… }
+                  @else { Preparando SQL… }
+                </span>
               }
               @if (execution.message()) { <span>{{ execution.message() }}</span> }
             </div>
-            @if (execution.result(); as run) {
+            @if (output() === 'messages') {
+              <ol class="execution-log" aria-label="Registro de ejecución">
+                @for (statement of execution.currentLog(); track $index) {
+                  <li [class.failed]="statement.status !== 'ok'">
+                    <strong>{{ statement.objectLabel ?? statement.verb }}@if (statement.line) { · línea {{ statement.line }} }</strong>
+                    {{ execution.summary(statement) }}
+                    @if (statement.message) { <pre>{{ statement.message }}</pre> }
+                    @if (statement.diagnostics?.length) {
+                      <ul class="statement-diagnostics">
+                        @for (item of statement.diagnostics; track $index) {
+                          <li [class.failed]="item.severity === 'ERROR'">
+                            <strong>{{ item.severity === 'ERROR' ? 'Error' : 'Aviso' }}@if (item.line) { · {{ item.line }}:{{ item.column }} }</strong>
+                            @if (item.nearbyRoutine) { <span> · Cerca de {{ item.nearbyRoutine }}</span> }
+                            <pre>{{ item.message }}</pre>
+                          </li>
+                        }
+                      </ul>
+                    }
+                    @if (statement.implicitCommit) { <p>El DDL puede confirmar cambios pendientes.</p> }
+                  </li>
+                }
+              </ol>
+            } @else if (run) {
               @if (output() === 'dbms' && run.output; as buffer) {
                 <sql-studio-dbms-output [buffer]="buffer" />
-              } @else if (output() === 'messages') {
-                <ol class="execution-log">
-                  @for (statement of run.statements; track $index) {
-                    <li [class.failed]="statement.status !== 'ok'">
-                      <strong>{{ statement.verb }}@if (statement.line) { · línea {{ statement.line }} }</strong>
-                      {{ execution.summary(statement) }}
-                      @if (statement.message) { <pre>{{ statement.message }}</pre> }
-                      @if (statement.implicitCommit) { <p>El DDL puede confirmar cambios pendientes.</p> }
-                    </li>
-                  }
-                </ol>
               } @else {
                 @if (run.statements.length > 1) {
                   <label class="statement-picker">Sentencia
@@ -231,6 +250,35 @@
 
 <footer class="status-bar" role="status">
   <span class="status-connection"><span class="status-dot" [class.online]="activeConnections() > 0" aria-hidden="true"></span>{{ activeConnections() === 0 ? desktopStatus() : activeConnections() === 1 ? '1 sesión activa' : activeConnections() + ' sesiones activas' }}</span>
+  @if (executionActivity.current(); as activity) {
+    <div class="status-execution" [class.failed]="activity.outcome === 'error'">
+      @if (!activity.outcome) {
+        <progress aria-label="Progreso de ejecución" [attr.max]="executionActivity.meter()?.max ?? 1"
+          [attr.value]="executionActivity.meter()?.value ?? null"></progress>
+      }
+      <span class="status-execution-label" [title]="activity.label">{{ activity.label }}</span>
+      <span class="status-execution-state">
+        @switch (activity.outcome) {
+          @case ('ok') { Completado @if (activity.stage?.total) { · 100 % de etapas } }
+          @case ('error') { Error }
+          @case ('cancelled') { Cancelado }
+          @default {
+            @let stage = activity.stage;
+            @if (activity.cancelling) { Cancelando… }
+            @else if (stage) {
+              @if (executionActivity.meter(); as meter) { {{ meter.percent }} % de etapas · }
+              {{ stage.label }}
+            }
+            @else if (activity.progress && activity.progress.total > 1) {
+              {{ activity.progress.completed }} de {{ activity.progress.total }} sentencias · {{ executionActivity.meter()?.percent }} % · lín. {{ activity.progress.line }}
+            } @else if (activity.progress) { Esperando a Oracle · lín. {{ activity.progress.line }} }
+            @else { En ejecución… }
+          }
+        }
+      </span>
+      <span class="execution-duration" title="Tiempo transcurrido" aria-hidden="true">{{ executionActivity.duration() }}</span>
+    </div>
+  }
   <div class="status-end">
     @if (cursor().active) {
       <span>Lín. {{ cursor().line }}, col. {{ cursor().column }}</span><span>{{ workbench.plsqlActive() ? 'PL/SQL' : 'SQL' }}</span>
@@ -244,7 +292,7 @@
 <dialog #executionDialog class="execution-dialog" aria-labelledby="execution-title"
   (cancel)="execution.prepared.set(null)">
   @if (execution.prepared(); as draft) {
-    <form (ngSubmit)="execution.confirm() && executionDialog.close()">
+    <form (ngSubmit)="confirmExecution(executionDialog)">
       <h2 id="execution-title">Ejecutar en {{ draft.label }}</h2>
       @if (draft.plan.implicitCommitLines.length) {
         <p class="ddl-warning" role="alert">El DDL puede confirmar cambios pendientes incluso si falla.

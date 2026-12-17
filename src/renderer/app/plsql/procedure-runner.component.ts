@@ -1,6 +1,7 @@
-import { Component, ElementRef, computed, input, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, computed, inject, input, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DbmsOutputComponent } from '../tools/dbms-output.component';
+import { ExecutionActivity } from '../execution/execution-activity';
 import type { ConnectionProfile } from '../../../shared/connections';
 import type { PlsqlRef, Routine, RoutineResult } from '../../../shared/plsql';
 
@@ -15,6 +16,7 @@ interface Field { value: string; isNull: boolean; useDefault: boolean }
 })
 export class ProcedureRunnerComponent {
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('runner');
+  private readonly activity = inject(ExecutionActivity);
   readonly profiles = input<ConnectionProfile[]>([]);
   readonly production = computed(() => this.profiles().find(item => item.id === this.location()?.profile && item.production));
   readonly captureOutput = input(false);
@@ -70,6 +72,8 @@ export class ProcedureRunnerComponent {
     if (!api || !location || !routine?.executable || this.busy()) return;
     const production = this.production();
     if (production && !window.confirm(`¿Ejecutar el procedimiento en PRODUCCIÓN · ${production.name}?`)) return;
+    const activity = this.activity.start(`Ejecutar ${routine.name}`);
+    let succeeded = false;
     this.busy.set(true);
     this.result.set(null);
     this.message.set('');
@@ -79,11 +83,15 @@ export class ProcedureRunnerComponent {
         return { position: argument.position, value: field.isNull || field.useDefault ? null : field.value, useDefault: field.useDefault };
       });
       const result = await api.invoke(location.profile, location.object, routine.id, routine.signature, values, this.captureOutput(), !!production);
-      if (result.ok) this.result.set(result.value);
+      if (result.ok) {
+        this.result.set(result.value);
+        succeeded = true;
+      }
       else this.message.set(result.message);
     } catch {
       this.message.set('No se pudo ejecutar el procedimiento.');
     } finally {
+      activity.finish(succeeded ? 'ok' : 'error');
       this.busy.set(false);
     }
   }

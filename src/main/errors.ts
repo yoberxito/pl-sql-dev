@@ -48,6 +48,7 @@ export function oracleMessage(error: unknown): string {
     'ORA-12514': 'El listener de Oracle no reconoce el Service Name.',
     'ORA-12541': 'No se encontró un listener Oracle en el host y puerto indicados.',
     'ORA-28000': 'La cuenta Oracle está bloqueada.',
+    'ORA-24344': 'Oracle recibió la definición con errores de compilación.',
   };
   const message = code ? explanations[code] ?? 'Falló la operación con Oracle.' : 'Falló la operación con Oracle.';
   return code ? `${code}: ${message}` : message;

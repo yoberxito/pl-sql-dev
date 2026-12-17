@@ -74,6 +74,9 @@ export async function verifyExecution(window: BrowserWindow): Promise<void> {
   await window.webContents.insertText('select :val from dual;');
   await window.webContents.executeJavaScript(`(${verifyExecutionUi.toString()})()`);
   await window.webContents.executeJavaScript(`(${openExecutionTab.toString()})()`);
+  await window.webContents.insertText('select 1 from dual;\nselect slow from dual;');
+  await window.webContents.executeJavaScript(`(${verifyExecutionProgress.toString()})()`);
+  await window.webContents.executeJavaScript(`(${openExecutionTab.toString()})()`);
   await window.webContents.insertText('select many from dual;');
   await window.webContents.executeJavaScript(`(${verifyContinuousResults.toString()})()`);
   console.log('OK: delimitadores Oracle, binds, resultados, autocommit, DDL, sesiones, cancelación y controles SQL');
@@ -234,6 +237,41 @@ async function verifyExecutionUi(): Promise<void> {
   document.querySelector<HTMLButtonElement>('[aria-label="Rollback"]')?.click();
   await waitFor(() => document.querySelector('.statement-summary')?.textContent?.includes('Correcta'),
     'El control ROLLBACK no informó el resultado');
+  await waitFor(() => document.querySelector('.status-execution-label')?.textContent?.trim() === 'ROLLBACK'
+    && document.querySelector('.status-execution-state')?.textContent?.trim() === 'Completado',
+    'ROLLBACK no informó su resultado en la barra inferior');
+}
+
+async function verifyExecutionProgress(): Promise<void> {
+  const waitFor = async (check: () => unknown, message: string): Promise<void> => {
+    const end = Date.now() + 3500;
+    while (Date.now() < end) {
+      if (check()) return;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    throw new Error(message);
+  };
+  const progress = () => document.querySelector<HTMLProgressElement>('.status-execution progress');
+  const status = () => document.querySelector('.status-execution-state')?.textContent?.trim();
+  const cancel = document.querySelector<HTMLButtonElement>('[aria-label="Cancelar ejecución"]');
+  if (!cancel) throw new Error('Falta la acción de cancelación');
+  document.querySelector<HTMLButtonElement>('.toolbar button.run')?.click();
+  await waitFor(() => progress()?.position === -1 && status()?.includes('Esperando a Oracle'),
+    'La sentencia individual no mostró progreso indeterminado');
+  cancel.click();
+  await waitFor(() => !progress() && status() === 'Cancelado', 'La barra no informó la cancelación de la sentencia');
+  document.querySelector<HTMLButtonElement>('[aria-label="Ejecutar script"]')?.click();
+  await waitFor(() => progress()?.value === 1 && progress()?.max === 2 && status()?.includes('1 de 2 sentencias'),
+    'La barra no recibió el avance real del script');
+  [...document.querySelectorAll<HTMLButtonElement>('.output-switch button')]
+    .find(button => button.textContent?.trim() === 'Mensajes')?.click();
+  await waitFor(() => document.querySelector('.execution-log li')?.textContent?.includes('Correcta') && progress()?.value === 1,
+    'Mensajes no mostró la sentencia completada mientras seguía el script');
+  await waitFor(() => document.querySelector('.execution-duration')?.textContent?.includes('0:01'), 'No se actualizó el tiempo transcurrido');
+  cancel.click();
+  await waitFor(() => !progress() && status() === 'Cancelado', 'La barra no se detuvo al cancelar el script');
+  await waitFor(() => document.querySelector('.execution-log li:last-child')?.textContent?.includes('Cancelada'),
+    'El registro no mostró por separado la sentencia cancelada');
 }
 
 async function verifyContinuousResults(): Promise<void> {

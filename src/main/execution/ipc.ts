@@ -1,14 +1,15 @@
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { EXECUTION_CHANNELS, type ExecutionOptions, type SqlBind, type SqlSource } from '../../shared/execution';
 import { ConnectionError, readFlag, readId } from '../connections/validation';
-import { createIpcHandler } from '../ipc';
+import { createIpcHandler, ipcNotifier } from '../ipc';
 import type { SqlEngine } from './engine';
 
 export function registerExecutionIpc(engine: SqlEngine, authorize: (event: IpcMainInvokeEvent) => BrowserWindow): void {
   const handle = createIpcHandler(authorize);
   handle(EXECUTION_CHANNELS.preview, 2, (_window, [source, profile]) => engine.preview(readSource(source), profile === undefined ? undefined : readId(profile)));
-  handle(EXECUTION_CHANNELS.run, 6, (_window, [profile, job, source, binds, confirmed, options]) =>
-    engine.run(readId(profile), readId(job), readSource(source), readBinds(binds), readFlag(confirmed), readOptions(options)));
+  handle(EXECUTION_CHANNELS.run, 6, (window, [profile, job, source, binds, confirmed, options]) =>
+    engine.run(readId(profile), readId(job), readSource(source), readBinds(binds), readFlag(confirmed), readOptions(options),
+      ipcNotifier(window, EXECUTION_CHANNELS.progress)));
   handle(EXECUTION_CHANNELS.cancel, 1, (_window, [job]) => engine.cancel(readId(job)));
   handle(EXECUTION_CHANNELS.more, 1, (_window, [cursor]) => engine.more(readId(cursor)));
   handle(EXECUTION_CHANNELS.closeResults, 1, (_window, [cursor]) => engine.closeResults(readId(cursor)));

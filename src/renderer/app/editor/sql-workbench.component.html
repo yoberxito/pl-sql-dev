@@ -35,6 +35,7 @@
         @if (packageActive()) {
           <ng-container [ngTemplateOutlet]="packageNavigation" />
         }
+        @if (compilePhase()) { <span role="status">{{ compilePhase() }}</span> }
       </div>
     } @else if (packageActive()) {
       <div class="plsql-bar" role="group" aria-label="Herramientas del paquete local">
@@ -80,7 +81,7 @@
           <button class="diagnostic" type="button" [class.warning]="item.severity === 'WARNING'"
             [disabled]="item.line < 1" (click)="jumpToDiagnostic(item)">
             <span>{{ item.severity === 'WARNING' ? 'Aviso' : 'Error' }} @if (item.line > 0) { · {{ item.line }}:{{ item.column }} }</span>
-            <code>{{ item.message }}</code>
+            <code>@if (item.nearbyRoutine) { Cerca de {{ item.nearbyRoutine }} · }{{ item.message }}</code>
           </button>
         }
       </div>

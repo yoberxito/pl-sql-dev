@@ -1,4 +1,4 @@
-import { Component, ElementRef, Input, type OnChanges, type OnDestroy, type SimpleChanges, computed, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, Input, type OnChanges, type OnDestroy, type SimpleChanges, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AgGridAngular } from 'ag-grid-angular';
 import { LucideAngularModule } from 'lucide-angular';
@@ -11,6 +11,7 @@ import type { ExportFormat } from '../../../shared/transfer';
 import type { SqlCell, StatementResult } from '../../../shared/execution';
 import { MAX_GRID_CHANGES, type CellChange, type RowChange, type TableGrid, type TableRef, type TableValue } from '../../../shared/grid';
 import { decodeTsv, encodeTsv, pastedValue } from './tsv';
+import { ExecutionActivity } from '../execution/execution-activity';
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
@@ -65,6 +66,7 @@ export class ResultGridComponent implements OnChanges, OnDestroy {
   readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('preview');
   readonly themeQuartz = themeQuartz;
   readonly darkTheme = darkTheme;
+  private readonly activity = inject(ExecutionActivity);
   private api?: AgApi<DisplayRow>;
   private anchor?: Point;
   private end?: Point;
@@ -155,12 +157,15 @@ export class ResultGridComponent implements OnChanges, OnDestroy {
         return;
       }
     }
+    const activity = this.activity.start('Cargar más filas');
+    let succeeded = false;
     this.busy.set(true);
     this.status.set('');
     try {
       if (grid && !grid.streaming) {
         const result = await api.grid.expand(grid.id, !!statement?.grid);
         if (!result.ok) throw new Error(result.message);
+        succeeded = true;
         if (this.destroyed || this.grid() !== grid) {
           if (result.value.streaming) await api.grid.closeResults(result.value.id);
           return;
@@ -172,6 +177,7 @@ export class ResultGridComponent implements OnChanges, OnDestroy {
       } else if (grid) {
         const result = await api.grid.more(grid.id);
         if (!result.ok) throw new Error(result.message);
+        succeeded = true;
         if (this.destroyed || this.grid() !== grid) return;
         const { rows, more, limited } = result.value;
         grid.rows = [...grid.rows, ...rows];
@@ -183,6 +189,7 @@ export class ResultGridComponent implements OnChanges, OnDestroy {
       } else if (statement?.cursorId) {
         const result = await api.execution.more(statement.cursorId);
         if (!result.ok) throw new Error(result.message);
+        succeeded = true;
         if (this.destroyed || this.statement !== statement) return;
         const { rows, more, limited } = result.value;
         const previous = statement.rows ?? [];
@@ -199,6 +206,7 @@ export class ResultGridComponent implements OnChanges, OnDestroy {
       this.loadStopped.set(true);
       this.status.set(error instanceof Error ? error.message : 'No se pudieron cargar más filas.');
     } finally {
+      activity.finish(succeeded ? 'ok' : 'error');
       this.busy.set(false);
     }
   }
@@ -248,9 +256,11 @@ export class ResultGridComponent implements OnChanges, OnDestroy {
       ? null : String(event.newValue ?? '') }]);
   }
 
-  async open(ref = this.statement?.table ?? this.table, snapshotId?: string): Promise<void> {
+  async open(ref = this.statement?.table ?? this.table, snapshotId?: string, showActivity = true): Promise<void> {
     const api = window.sqlStudio?.grid;
     if (!api || !this.profileId || !ref || this.busy() || this.executionBusy) return;
+    const activity = showActivity ? this.activity.start(`Consultar ${ref.name}`) : undefined;
+    let succeeded = false;
     this.busy.set(true);
     this.status.set('');
     try {
@@ -261,9 +271,11 @@ export class ResultGridComponent implements OnChanges, OnDestroy {
       this.loadStopped.set(false);
       this.needsRefresh.set(false);
       this.resetRows(result.value.rows);
+      succeeded = true;
     } catch {
       this.status.set('No se pudo abrir la tabla para edición.');
     } finally {
+      activity?.finish(succeeded ? 'ok' : 'error');
       this.busy.set(false);
     }
   }
@@ -300,6 +312,8 @@ export class ResultGridComponent implements OnChanges, OnDestroy {
     this.busy.set(true);
     this.status.set('');
     const name = action.toUpperCase();
+    const activity = this.activity.start(name);
+    let succeeded = false;
     try {
       if (grid.streaming) {
         await window.sqlStudio?.grid.closeResults(grid.id);
@@ -311,9 +325,11 @@ export class ResultGridComponent implements OnChanges, OnDestroy {
         return;
       }
       this.resetAfterTransaction(`${name} completado en ${this.profileLabel ?? 'la sesión actual'}. Pulsa Actualizar para volver a consultar.`);
+      succeeded = true;
     } catch {
       this.status.set(`No se pudo comprobar el resultado de ${name}.`);
     } finally {
+      activity.finish(succeeded ? 'ok' : 'error');
       this.busy.set(false);
     }
   }
@@ -373,6 +389,8 @@ export class ResultGridComponent implements OnChanges, OnDestroy {
     if (!api || !grid || !this.unlocked() || this.busy() || this.executionBusy || !this.draft().size) return;
     const commit = this.commitPreview();
     const changes = [...this.draft().values()];
+    const activity = this.activity.start(commit ? 'Aplicar cambios y hacer COMMIT' : 'Aplicar cambios');
+    let succeeded = false;
     this.dialog().nativeElement.close();
     this.busy.set(true);
     this.status.set('');
@@ -383,6 +401,7 @@ export class ResultGridComponent implements OnChanges, OnDestroy {
         grid.streaming = false;
         if (!result.ok) { this.status.set(result.message); return; }
         const { applied, commitError } = result.value;
+        succeeded = !commitError;
         this.resetAfterTransaction(commitError
           ? `Se ejecutó el lote. No se pudo confirmar el resultado del COMMIT. ${commitError} Verifica el resultado antes de pegar de nuevo.`
           : `${applied} ${applied === 1 ? 'cambio aplicado y confirmado' : 'cambios aplicados y confirmados'}. Pulsa Actualizar para volver a consultar.`);
@@ -393,16 +412,22 @@ export class ResultGridComponent implements OnChanges, OnDestroy {
       if (!result.ok) { this.status.set(result.message); return; }
       applied = result.value;
       this.resetRows([]);
+      succeeded = true;
     } catch {
       if (commit) this.resetAfterTransaction('No se pudo comprobar el resultado del COMMIT. Verifica la transacción antes de pegar de nuevo.');
       else this.status.set('No se pudo comprobar el resultado del lote. Revisa la transacción.');
     } finally {
+      if (!applied) activity.finish(succeeded ? 'ok' : 'error');
       this.busy.set(false);
     }
     if (applied) {
-      await this.open({ owner: grid.owner, name: grid.name }, this.statement?.grid ? grid.id : undefined);
-      const refreshError = this.status();
-      this.status.set(`${applied === 1 ? '1 cambio aplicado' : `${applied} cambios aplicados`}. Usa COMMIT o ROLLBACK en la sesión de esta tabla.${refreshError ? ' ' + refreshError : ''}`);
+      try {
+        await this.open({ owner: grid.owner, name: grid.name }, this.statement?.grid ? grid.id : undefined, false);
+        const refreshError = this.status();
+        this.status.set(`${applied === 1 ? '1 cambio aplicado' : `${applied} cambios aplicados`}. Usa COMMIT o ROLLBACK en la sesión de esta tabla.${refreshError ? ' ' + refreshError : ''}`);
+      } finally {
+        activity.finish('ok');
+      }
     }
   }
 

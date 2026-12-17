@@ -5,13 +5,22 @@ import { LucideAngularModule } from 'lucide-angular';
 import { NgTemplateOutlet } from '@angular/common';
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js';
 import type { ConnectionProfile } from '../../../shared/connections';
-import type { PlsqlDiagnostic, PlsqlRef, PlsqlSource, PlsqlTab } from '../../../shared/plsql';
+import type { CompilePhase, PlsqlDiagnostic, PlsqlRef, PlsqlSource, PlsqlTab } from '../../../shared/plsql';
 import type { SqlSource } from '../../../shared/execution';
 import type { EditorDraft, SqlFile, TabDraft } from '../../../shared/editor';
 import { formatOracleSql, oracleLanguageId, registerOracleLanguage } from './oracle-language';
-import { packageDeclarations, packageExecutionText, packageRoutines, type PackageDeclaration, type PackagePart, type PackageRoutine } from './package-file';
+import { ExecutionActivity } from '../execution/execution-activity';
+import { findPackageRoutine, packageDeclarations, packageExecutionText, packageRoutines, type PackageDeclaration, type PackagePart,
+  type PackageRoutine, type PackageRoutineTarget } from './package-file';
 
 const packageKinds = { spec: 'PACKAGE', body: 'PACKAGE BODY' } as const;
+const compileStages: Record<CompilePhase, { label: string; completed: number }> = {
+  checking: { label: 'Verificando el fuente', completed: 0 },
+  compiling: { label: 'Esperando la compilación en Oracle', completed: 1 },
+  reading: { label: 'Leyendo diagnósticos de Oracle', completed: 2 },
+};
+
+export interface OpenPlsqlRequest { profile: string; object: PlsqlRef; line?: number; routine?: PackageRoutineTarget }
 import {
   defaultShortcuts, pressedShortcut, readShortcuts, saveShortcuts, shortcutActions, shortcutLabel,
   type EditorAction, type Shortcuts,
@@ -61,6 +70,7 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
   readonly activeId = signal(0);
   readonly ready = signal(false);
   readonly busy = signal(false);
+  readonly compilePhase = signal('');
   readonly procedureRequested = output<{ profile: string; object: PlsqlRef }>();
   readonly activeTab = computed(() => this.current());
   readonly packageActive = computed(() => {
@@ -96,6 +106,7 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
   readonly compileDialog = viewChild.required<ElementRef<HTMLDialogElement>>('compileDialog');
   private readonly shortcutsDialog = viewChild.required<ElementRef<HTMLDialogElement>>('shortcutsDialog');
   private readonly zone = inject(NgZone);
+  private readonly activity = inject(ExecutionActivity);
   private readonly listeners = new AbortController();
   private readonly closed: TabDraft[][] = [];
   private editor?: monaco.editor.IStandaloneCodeEditor;
@@ -209,7 +220,7 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
     return key === undefined ? undefined : this.tabs().find(item => item.plsql?.object.kind === packageKinds[kind] && this.packageKey(item) === key);
   }
 
-  async openPlsql(request: { profile: string; object: PlsqlRef; line?: number }): Promise<void> {
+  async openPlsql(request: OpenPlsqlRequest): Promise<void> {
     const api = window.sqlStudio?.plsql;
     if (!api || this.busy() || !this.ready()) return;
     const same = this.tabs().find(tab => {
@@ -219,8 +230,7 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
     });
     if (same) {
       this.select(same.id, true);
-      if (request.line && !same.dirty) this.reveal(request.line, 1);
-      else if (request.line) this.status.set('La coincidencia corresponde al fuente en Oracle. Esta pestaña tiene cambios locales.');
+      this.revealPlsqlRequest(same, request);
       return;
     }
     if (!this.checkTabLimit()) return;
@@ -232,7 +242,7 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
       if (this.destroyed) return;
       const tab = this.addPlsqlSource(request.profile, request.object, result.value);
       this.select(tab.id, true);
-      if (request.line) this.reveal(request.line, 1);
+      this.revealPlsqlRequest(tab, request);
       if (this.packageKey(tab) !== undefined && this.tabs().length < 100) {
         const kind = request.object.kind === 'PACKAGE' ? 'body' : 'spec';
         if (!this.packageTab(tab, kind)) {
@@ -250,6 +260,17 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
       this.busy.set(false);
       this.applyReadOnly();
     }
+  }
+
+  private revealPlsqlRequest(tab: WorkbenchTab, request: OpenPlsqlRequest): void {
+    if (request.routine) {
+      const routine = findPackageRoutine(tab.model.getValue(), request.routine);
+      if (routine) {
+        const position = tab.model.getPositionAt(routine.offset);
+        this.reveal(position.lineNumber, position.column);
+      } else this.status.set('La rutina ya no aparece en este fuente. Actualiza el explorador para renovar la lista.');
+    } else if (request.line && !tab.dirty) this.reveal(request.line, 1);
+    else if (request.line) this.status.set('La coincidencia corresponde al fuente en Oracle. Esta pestaña tiene cambios locales.');
   }
 
   private addPlsqlSource(profile: string, object: PlsqlRef, result: PlsqlSource): WorkbenchTab {
@@ -286,19 +307,35 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
     if (!api || !tab?.plsql?.editable || this.busy()) return;
     const plsql = tab.plsql;
     const text = tab.model.getValue();
+    const activity = this.activity.start(`Compilar ${plsql.object.name}`);
+    const job = crypto.randomUUID();
+    this.compilePhase.set('En cola para compilar…');
+    activity.stage(this.compilePhase());
+    let succeeded = false;
+    let stopProgress: (() => void) | undefined;
     this.busy.set(true);
     this.applyReadOnly();
     this.status.set('');
     try {
-      const result = await api.compile(plsql.profile, plsql.object, plsql.revision, text, true);
+      stopProgress = api.onCompileProgress(event => {
+        if (event.job !== job) return;
+        const stage = compileStages[event.phase];
+        this.compilePhase.set(stage.label);
+        activity.stage(stage.label, stage.completed, 3);
+      });
+      const result = await api.compile(plsql.profile, plsql.object, plsql.revision, text, true, job);
       if (!result.ok) { this.status.set(result.message); return; }
       if (!result.value.object) { this.status.set(result.value.error ?? 'No se pudo comprobar la compilación.'); return; }
       this.acceptSource(tab, result.value.object);
       const errors = result.value.object.diagnostics.filter(item => item.severity === 'ERROR').length;
+      succeeded = !errors && result.value.object.status !== 'INVALID';
       this.status.set(`${result.value.object.status} · ${errors} errores · ${result.value.elapsedMs} ms`);
     } catch {
       this.status.set('No se pudo completar la compilación PL/SQL.');
     } finally {
+      stopProgress?.();
+      activity.finish(succeeded ? 'ok' : 'error');
+      this.compilePhase.set('');
       this.busy.set(false);
       this.applyReadOnly();
     }

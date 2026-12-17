@@ -5,12 +5,13 @@ export const PLSQL_KINDS = ['PACKAGE', 'PACKAGE BODY', 'PROCEDURE', 'FUNCTION', 
 export type PlsqlKind = typeof PLSQL_KINDS[number];
 
 export const PLSQL_CHANNELS = {
-  load: 'plsql:load', compile: 'plsql:compile', routines: 'plsql:routines', invoke: 'plsql:invoke',
+  load: 'plsql:load', compile: 'plsql:compile', compileProgress: 'plsql:compile-progress', routines: 'plsql:routines',
+  routineDetails: 'plsql:routine-details', invoke: 'plsql:invoke',
 } as const;
 
 export interface PlsqlRef { owner: string; name: string; kind: PlsqlKind }
 export interface PlsqlTab { profile: string; object: PlsqlRef; revision: string; editable: boolean }
-export interface PlsqlDiagnostic { line: number; column: number; severity: 'ERROR' | 'WARNING'; message: string }
+export interface PlsqlDiagnostic { line: number; column: number; severity: 'ERROR' | 'WARNING'; message: string; nearbyRoutine?: string }
 export interface PlsqlSource {
   source: string;
   revision: string;
@@ -19,6 +20,8 @@ export interface PlsqlSource {
   diagnostics: PlsqlDiagnostic[];
 }
 export interface CompileResult { object?: PlsqlSource; elapsedMs: number; error?: string }
+export type CompilePhase = 'checking' | 'compiling' | 'reading';
+export interface CompileProgress { job: string; phase: CompilePhase }
 export interface RoutineArgument {
   name: string;
   position: number;
@@ -35,6 +38,7 @@ export interface Routine {
   arguments: RoutineArgument[];
   executable: boolean;
 }
+export interface RoutineDetails { arguments: RoutineArgument[]; returnType?: string }
 export interface RoutineValue { position: number; value: string | null; useDefault: boolean }
 export interface RoutineResult {
   output?: DbmsOutput;
@@ -43,8 +47,10 @@ export interface RoutineResult {
 }
 export interface PlsqlApi {
   load(profile: string, object: PlsqlRef): Promise<ConnectionResult<PlsqlSource>>;
-  compile(profile: string, object: PlsqlRef, revision: string, source: string, confirmed: boolean): Promise<ConnectionResult<CompileResult>>;
+  compile(profile: string, object: PlsqlRef, revision: string, source: string, confirmed: boolean, job?: string): Promise<ConnectionResult<CompileResult>>;
+  onCompileProgress(listener: (progress: CompileProgress) => void): () => void;
   routines(profile: string, object: PlsqlRef): Promise<ConnectionResult<Routine[]>>;
+  routineDetails(profile: string, object: PlsqlRef): Promise<ConnectionResult<RoutineDetails>>;
   invoke(profile: string, object: PlsqlRef, id: number, signature: string, values: RoutineValue[], captureOutput?: boolean, confirmed?: boolean): Promise<ConnectionResult<RoutineResult>>;
 }
 
