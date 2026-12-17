@@ -10,6 +10,7 @@ import * as queries from './queries';
 const pageSize = 60;
 const detailLimit = 10_000;
 const ddlLimit = 1_000_000;
+const schedulerKinds = new Set<ObjectKind>(['JOB', 'PROGRAM', 'SCHEDULE']);
 
 interface DdlLob {
   readonly length: number;
@@ -44,7 +45,7 @@ export class OracleCatalog {
     return this.run(id, async session => {
       const object = await this.object(session, ref);
       const keys = { owner: ref.owner, name: ref.name };
-      const tabular = ref.kind === 'TABLE' || ref.kind === 'VIEW';
+      const tabular = ref.kind === 'TABLE' || ref.kind === 'VIEW' || ref.kind === 'MATERIALIZED VIEW';
       return {
         object,
         columns: tabular ? await this.details<CatalogColumn>(session, queries.columns, keys) : [],
@@ -60,7 +61,8 @@ export class OracleCatalog {
     return this.run(id, async session => {
       await this.object(session, ref);
       try {
-        const [result] = await this.rows<{ ddl: DdlLob | null }>(session, queries.ddl, { ...ref }, 1);
+        const kind = schedulerKinds.has(ref.kind) ? 'PROCOBJ' : ref.kind.replaceAll(' ', '_');
+        const [result] = await this.rows<{ ddl: DdlLob | null }>(session, queries.ddl, { ...ref, kind }, 1);
         const lob = result?.ddl;
         if (!lob) throw new ConnectionError('Oracle no devolvió DDL para este objeto.');
         try {

@@ -11,7 +11,14 @@ export const PLSQL_CHANNELS = {
 
 export interface PlsqlRef { owner: string; name: string; kind: PlsqlKind }
 export interface PlsqlTab { profile: string; object: PlsqlRef; revision: string; editable: boolean }
-export interface PlsqlDiagnostic { line: number; column: number; severity: 'ERROR' | 'WARNING'; message: string; nearbyRoutine?: string }
+export interface PlsqlDiagnostic {
+  line: number;
+  column: number;
+  severity: 'ERROR' | 'WARNING';
+  message: string;
+  nearbyRoutine?: string;
+  editorLine?: number;
+}
 export interface PlsqlSource {
   source: string;
   revision: string;

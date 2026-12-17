@@ -5,7 +5,7 @@ import { Component, ElementRef, Input, output, signal, viewChild, type WritableS
 import { MatMenuModule, type MatMenuTrigger } from '@angular/material/menu';
 import { LucideAngularModule } from 'lucide-angular';
 import type {
-  CatalogColumn, CatalogObject, CatalogPage, ObjectDescription, ObjectKind,
+  CatalogColumn, CatalogConstraint, CatalogObject, CatalogPage, ObjectDescription, ObjectKind,
 } from '../../../shared/catalog';
 import type { ConnectionProfile, ConnectionResult } from '../../../shared/connections';
 import { packageRoutines, type PackageRoutine } from '../editor/package-file';
@@ -20,10 +20,16 @@ interface PageState<T> {
 
 interface Inspection {
   object: CatalogObject;
-  mode: 'description' | 'ddl';
+  mode: 'description' | 'ddl' | 'relations';
   description?: ObjectDescription;
   ddl?: string;
   error?: string;
+}
+
+interface ForeignKeyRelation {
+  name: string;
+  target: string;
+  columns: CatalogConstraint[];
 }
 
 interface PackageSection {
@@ -72,6 +78,7 @@ export class CatalogComponent {
   readonly categories: ReadonlyArray<{ kind: ObjectKind; label: string; icon: string }> = [
     { kind: 'TABLE', label: 'Tablas', icon: 'table-2' },
     { kind: 'VIEW', label: 'Vistas', icon: 'eye' },
+    { kind: 'MATERIALIZED VIEW', label: 'Vistas materializadas', icon: 'eye' },
     { kind: 'PACKAGE', label: 'Paquetes', icon: 'package' },
     { kind: 'PROCEDURE', label: 'Procedimientos', icon: 'square-terminal' },
     { kind: 'FUNCTION', label: 'Funciones', icon: 'braces' },
@@ -79,6 +86,15 @@ export class CatalogComponent {
     { kind: 'TRIGGER', label: 'Triggers', icon: 'zap' },
     { kind: 'INDEX', label: 'Índices', icon: 'hash' },
     { kind: 'SYNONYM', label: 'Sinónimos', icon: 'link' },
+    { kind: 'TYPE', label: 'Tipos', icon: 'braces' },
+    { kind: 'TYPE BODY', label: 'Cuerpos de tipos', icon: 'braces' },
+    { kind: 'JAVA SOURCE', label: 'Fuentes Java', icon: 'code-2' },
+    { kind: 'LIBRARY', label: 'Librerías', icon: 'package' },
+    { kind: 'DIRECTORY', label: 'Directorios', icon: 'folder' },
+    { kind: 'CLUSTER', label: 'Clústeres', icon: 'database' },
+    { kind: 'JOB', label: 'Trabajos del Scheduler', icon: 'list-ordered' },
+    { kind: 'PROGRAM', label: 'Programas del Scheduler', icon: 'square-terminal' },
+    { kind: 'SCHEDULE', label: 'Horarios del Scheduler', icon: 'list-ordered' },
   ];
 
   private pendingRecovery = '';
@@ -295,6 +311,21 @@ export class CatalogComponent {
   sendDdl(ddl: string): void {
     this.closeInspection();
     this.openSql.emit(ddl);
+  }
+
+  foreignKeys(constraints: CatalogConstraint[]): ForeignKeyRelation[] {
+    const groups = new Map<string, ForeignKeyRelation>();
+    for (const row of constraints) {
+      if (row.type !== 'R') continue;
+      const relation = groups.get(row.name) ?? {
+        name: row.name,
+        target: [row.referencedOwner, row.referencedTable ?? row.referencedKey].filter(Boolean).join('.'),
+        columns: [],
+      };
+      relation.columns.push(row);
+      groups.set(row.name, relation);
+    }
+    return [...groups.values()];
   }
 
   columnType(column: CatalogColumn): string {

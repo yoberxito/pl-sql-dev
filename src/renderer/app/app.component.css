@@ -170,6 +170,8 @@ nav button { font-size: 13px; color: var(--muted); }
 .execution-log li { padding: 4px; }
 .statement-diagnostics { margin: 4px 0; padding-inline-start: 18px; color: var(--text); }
 .statement-diagnostics pre { margin: 3px 0; }
+.diagnostic-location { margin-inline-start: 5px; }
+.execution-stopped { margin: 8px 12px; }
 .execution-output pre { margin: 4px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .failed { color: var(--negative); }
 .execution-dialog {

@@ -98,6 +98,9 @@ function fixtureRows(data: CatalogObject[], sql: string, binds: OracleBinds): un
     return [{
       name: 'EMPLOYEES_PK', type: 'P', status: 'ENABLED', column: 'EMPLOYEE_ID',
       referencedOwner: null, referencedTable: null, referencedKey: null, referencedColumn: null,
+    }, {
+      name: 'EMPLOYEES_DEPT_FK', type: 'R', status: 'ENABLED', column: 'DEPARTMENT_ID',
+      referencedOwner: binds.owner, referencedTable: 'DEPARTMENTS', referencedKey: 'DEPARTMENTS_PK', referencedColumn: 'ID',
     }];
   }
   if (sql === queries.tableIndexes || sql === queries.indexDetails) {
@@ -211,6 +214,13 @@ async function exerciseCatalog(): Promise<void> {
   const description = document.querySelector('dialog[open]')?.textContent ?? '';
   if (!description.includes('NUMBER(6, 0)') || !description.includes('EMPLOYEES_PK')
     || !description.includes('Índices')) throw new Error('Descripción incompleta');
+  button('Cerrar', document.querySelector('dialog[open]')!)!.click();
+
+  employee.parentElement!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  (await waitFor(() => button('Diagrama de relaciones…', document.querySelector('[role="menu"]') ?? document),
+    'Falta el diagrama en el menú de la tabla')).click();
+  await waitFor(() => document.querySelector('.relation-diagram')?.textContent?.includes('HR.DEPARTMENTS'),
+    'El diagrama no mostró la tabla referenciada');
   button('Cerrar', document.querySelector('dialog[open]')!)!.click();
 
   employee.parentElement!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));

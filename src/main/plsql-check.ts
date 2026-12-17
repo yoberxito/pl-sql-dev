@@ -17,6 +17,7 @@ export function createPlsqlFixture(owner: string) {
   const argument = (id: number, name: string | null, position: number, type: string | null, direction: string, defaulted = 'N') =>
     ({ id, name, position, type, direction, defaulted, typeOwner: null });
   const oracleError = (code: string) => Object.assign(new Error(code), { code });
+  let invalidBody: string | undefined;
 
   return <Row>(sql: string, binds: OracleBinds, autoCommit?: boolean): OracleExecuteResult<Row> | undefined => {
     const rows = (items: unknown[]): OracleExecuteResult<Row> => ({ rows: items as Row[] });
@@ -24,7 +25,8 @@ export function createPlsqlFixture(owner: string) {
       assert.equal(autoCommit, false);
       if (binds.owner !== owner || typeof binds.kind !== 'string') return rows([]);
       const name = binds.kind === 'PACKAGE BODY' ? 'DEMO_PACKAGE' : `DEMO_${binds.kind}`;
-      const stored = binds.name === name ? body.get(binds.kind) : undefined;
+      const stored = binds.name === name ? body.get(binds.kind)
+        : binds.name === 'INVALID_PACKAGE_TEST' && binds.kind === 'PACKAGE BODY' ? invalidBody : undefined;
       if (!stored) return rows([]);
       if (sql === queries.source) return rows(stored.split(/(?<=\n)/).map((text, index) => ({ line: index + 1, text })));
       const invalid = stored.includes('DIAGNOSTIC_TEST');
@@ -56,13 +58,19 @@ export function createPlsqlFixture(owner: string) {
       if (ddl[2].includes('DIAGNOSTIC_TEST')) throw oracleError('ORA-24344');
       return {};
     }
-    const packageBody = sql.match(/^CREATE OR REPLACE PACKAGE BODY HR\.DEMO_PACKAGE([\s\S]*)$/i);
+    const packageBody = sql.match(/^CREATE OR REPLACE\s+PACKAGE BODY HR\.(DEMO_PACKAGE|INVALID_PACKAGE_TEST)([\s\S]*)$/i);
     if (packageBody) {
       assert.equal(autoCommit, false);
-      body.set('PACKAGE BODY', 'PACKAGE BODY DEMO_PACKAGE' + packageBody[1]);
-      if (packageBody[1].includes('DIAGNOSTIC_TEST')) throw oracleError('ORA-24344');
+      const source = `PACKAGE BODY ${packageBody[1]}${packageBody[2]}`;
+      if (packageBody[1] === 'INVALID_PACKAGE_TEST') {
+        invalidBody = source;
+        return { warning: oracleError('NJS-700') };
+      }
+      body.set('PACKAGE BODY', source);
+      if (packageBody[2].includes('DIAGNOSTIC_TEST')) throw oracleError('ORA-24344');
       return {};
     }
+    if (/^CREATE OR REPLACE PACKAGE HR\.NOT_VISIBLE\b/i.test(sql)) return { warning: oracleError('NJS-700') };
     if (sql.includes(`"${owner}"."DEMO_PROCEDURE"(`)) {
       assert.equal(autoCommit, false);
       assert.match(sql, /"P_IN" => v1, "P_OUT" => v2, "P_COUNT" => v3/);
@@ -123,6 +131,12 @@ async function verifyScriptDiagnostics(): Promise<void> {
     }
     if (log.length !== 2 || log[0].status !== 'ok' || log[1].diagnostics?.[0]?.nearbyRoutine !== 'CALC') {
       throw new Error('El registro en vivo no entregó por separado la especificación y el error del cuerpo');
+    }
+    const hidden = 'CREATE OR REPLACE PACKAGE HR.NOT_VISIBLE AS END;\n/\nSELECT 1 FROM dual;';
+    const warning = await api.execution.run(profile.id, crypto.randomUUID(), { text: hidden, mode: 'script', cursor: 0, firstLine: 1 }, [], true);
+    if (!warning.ok || warning.value.statements.length !== 1 || warning.value.statements[0].status !== 'error'
+      || !warning.value.statements[0].message?.includes('NJS-700')) {
+      throw new Error('La advertencia de compilación del driver no detuvo el script con diagnósticos no visibles');
     }
   } finally {
     unsubscribe();

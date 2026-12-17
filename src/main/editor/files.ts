@@ -5,7 +5,7 @@ import {
   renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
-import { EDITOR_EXTENSIONS, type EditorDraft, type SqlFile, type TabDraft } from '../../shared/editor';
+import { EDITOR_EXTENSIONS, WORKSPACE_EXTENSION, type EditorDraft, type RecentSqlFile, type SqlFile, type TabDraft } from '../../shared/editor';
 import { ConnectionError } from '../connections/validation';
 
 const maxFileBytes = 2 * 1024 * 1024;
@@ -37,6 +37,19 @@ export class SqlFiles {
     if (!sqlPath(selected)) throw new ConnectionError('Selecciona un archivo .sql o .pck.');
     const path = realpathSync(selected);
     if (!sqlPath(path)) throw new ConnectionError('El archivo seleccionado debe apuntar a un archivo .sql o .pck.');
+    const bytes = readSql(path);
+    const { text } = decodeSource(bytes, extname(path).toLowerCase() === '.pck');
+    return { file: this.approve(path, bytes), text };
+  }
+
+  recent(): RecentSqlFile[] {
+    return [...this.permissions].slice(-12).reverse().map(([id, path]) => ({ id, name: basename(path), directory: dirname(path) }));
+  }
+
+  openRecent(id: unknown): { file: SqlFile; text: string } {
+    const path = validId(id) ? this.permissions.get(id) : undefined;
+    if (!path) throw new ConnectionError('El archivo requiere una nueva autorización. Usa Abrir.');
+    if (!readableAtApprovedPath(path)) throw new ConnectionError('El archivo ya no está en su ubicación autorizada. Usa Abrir.');
     const bytes = readSql(path);
     const { text } = decodeSource(bytes, extname(path).toLowerCase() === '.pck');
     return { file: this.approve(path, bytes), text };
@@ -97,12 +110,44 @@ export class SqlFiles {
     writeAtomic(this.recoveryPath, json);
   }
 
+  saveWorkspace(path: string, input: unknown): string {
+    checkWorkspacePath(path);
+    const json = JSON.stringify({ version: 1, draft: this.portableDraft(input) });
+    if (Buffer.byteLength(json) > maxRecoveryBytes) throw new ConnectionError('El plan de trabajo supera los 24 MiB.');
+    writeAtomic(path, json);
+    return basename(path);
+  }
+
+  openWorkspace(path: string): EditorDraft {
+    checkWorkspacePath(path);
+    const data = readFileBytes(path, maxRecoveryBytes, 'El plan de trabajo supera los 24 MiB o no es un archivo.');
+    try {
+      const record = asRecord(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data)));
+      if (record.version !== 1) throw new ConnectionError('Versión de plan no compatible.');
+      return this.portableDraft(record.draft);
+    } catch {
+      throw new ConnectionError('El plan de trabajo es inválido o tiene una versión incompatible.');
+    }
+  }
+
+  private portableDraft(input: unknown): EditorDraft {
+    const draft = this.readDraft(input);
+    return {
+      activeId: draft.activeId,
+      tabs: draft.tabs.map(({ id, text, file, suggestedName, line, column }) => ({
+        id, text, line, column, suggestedName: file?.name ?? suggestedName, dirty: !!text,
+      })),
+    };
+  }
+
   private approve(path: string, bytes: Buffer): SqlFile {
-    let id = [...this.permissions].find(([, value]) => value === path)?.[0];
-    if (!id) {
-      id = randomUUID();
-      const next = new Map(this.permissions).set(id, path);
+    const id = [...this.permissions].find(([, value]) => value === path)?.[0] ?? randomUUID();
+    if ([...this.permissions.keys()].at(-1) !== id) {
+      const next = new Map(this.permissions);
+      next.delete(id);
+      next.set(id, path);
       writeAtomic(this.approvalsPath, JSON.stringify([...next]));
+      this.permissions.delete(id);
       this.permissions.set(id, path);
     }
     return { id, name: basename(path), revision: digest(bytes) };
@@ -146,7 +191,8 @@ export class SqlFiles {
         try { plsql = readPlsqlTab(value.plsql); }
         catch { /* Keep the source as a plain draft if its Oracle identity is invalid. */ }
       }
-      return { id, text: value.text, file, plsql, dirty: value.dirty || (value.file !== undefined && !file),
+      const suggestedName = safeSqlName(value.suggestedName) ? value.suggestedName : undefined;
+      return { id, text: value.text, file, plsql, suggestedName, dirty: value.dirty || (value.file !== undefined && !file),
         line: positiveInteger(value.line), column: positiveInteger(value.column) };
     });
     const activeId = typeof draft.activeId === 'number' && ids.has(draft.activeId) ? draft.activeId : tabs[0]?.id ?? 0;
@@ -167,7 +213,26 @@ function positiveInteger(value: unknown): number {
 }
 
 function sqlPath(path: string): boolean {
-  return isAbsolute(path) && EDITOR_EXTENSIONS.some(extension => `.${extension}` === extname(path).toLowerCase());
+  return isAbsolute(path) && sqlExtension(path);
+}
+
+function checkWorkspacePath(path: string): void {
+  if (!isAbsolute(path) || extname(path).toLowerCase() !== `.${WORKSPACE_EXTENSION}`) {
+    throw new ConnectionError(`Selecciona un archivo .${WORKSPACE_EXTENSION}.`);
+  }
+}
+
+export function safeSqlName(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 255 && !/[<>:"/\\|?*\x00-\x1f]/.test(value) && sqlExtension(value);
+}
+
+function sqlExtension(path: string): boolean {
+  return EDITOR_EXTENSIONS.some(extension => `.${extension}` === extname(path).toLowerCase());
+}
+
+function readableAtApprovedPath(path: string): boolean {
+  try { return realpathSync(path) === path; }
+  catch (error) { if (notFound(error)) return false; throw error; }
 }
 
 function validId(value: unknown): value is string {
@@ -183,20 +248,22 @@ function digest(bytes: Buffer): string {
 }
 
 function readSql(path: string): Buffer {
+  return readFileBytes(path, maxFileBytes + 3, 'Selecciona un archivo SQL de hasta 2 MiB.');
+}
+
+function readFileBytes(path: string, maximum: number, message: string): Buffer {
   const handle = openSync(path, 'r');
   try {
     const stats = fstatSync(handle);
-    if (!stats.isFile() || stats.size > maxFileBytes + 3) {
-      throw new ConnectionError('Selecciona un archivo SQL de hasta 2 MiB.');
-    }
-    const buffer = Buffer.allocUnsafe(maxFileBytes + 4);
+    if (!stats.isFile() || stats.size > maximum) throw new ConnectionError(message);
+    const buffer = Buffer.allocUnsafe(stats.size + 1);
     let length = 0;
     while (length < buffer.length) {
       const count = readSync(handle, buffer, length, buffer.length - length, null);
       if (!count) break;
       length += count;
     }
-    if (length === buffer.length) throw new ConnectionError('El archivo supera los 2 MiB.');
+    if (length === buffer.length) throw new ConnectionError('El archivo cambió durante la lectura. Vuelve a abrirlo.');
     return buffer.subarray(0, length);
   } finally {
     closeSync(handle);

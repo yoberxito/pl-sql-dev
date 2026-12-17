@@ -65,7 +65,7 @@ export interface ExecutionOptions {
 }
 
 export type ExecutionLogEntry = Pick<StatementResult, 'line' | 'verb' | 'elapsedMs' | 'status' | 'message' | 'implicitCommit' | 'diagnostics' | 'objectLabel'>;
-export interface ExecutionProgress { job: string; completed: number; total: number; line: number; finished?: ExecutionLogEntry }
+export interface ExecutionProgress { job: string; completed: number; total: number; line: number; label?: string; finished?: ExecutionLogEntry }
 
 export interface ExecutionResult {
   output?: DbmsOutput;

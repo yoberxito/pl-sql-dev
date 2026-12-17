@@ -36,6 +36,16 @@ async function prepareEditor(): Promise<void> {
     await new Promise(resolve => setTimeout(resolve, 20));
   }
   element<HTMLButtonElement>('[role="menuitem"]').click();
+  const submenuDeadline = Date.now() + 2000;
+  let query: HTMLButtonElement | undefined;
+  while (Date.now() < submenuDeadline) {
+    query = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .find(item => item.textContent?.trim().startsWith('Consulta SQL'));
+    if (query) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  if (!query) throw new Error('No se encontró Archivo → Nuevo → Consulta SQL');
+  query.click();
   element<HTMLTextAreaElement>('.monaco-editor textarea.inputarea').focus();
 }
 

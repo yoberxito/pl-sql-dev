@@ -70,8 +70,12 @@ const desktop: DesktopApi = {
   },
   editor: {
     open: () => ipcRenderer.invoke(EDITOR_CHANNELS.open),
+    recent: () => ipcRenderer.invoke(EDITOR_CHANNELS.recent),
+    openRecent: id => ipcRenderer.invoke(EDITOR_CHANNELS.openRecent, id),
     save: (file, text) => ipcRenderer.invoke(EDITOR_CHANNELS.save, file, text),
     saveAs: (name, text) => ipcRenderer.invoke(EDITOR_CHANNELS.saveAs, name, text),
+    saveWorkspace: draft => ipcRenderer.invoke(EDITOR_CHANNELS.saveWorkspace, draft),
+    openWorkspace: () => ipcRenderer.invoke(EDITOR_CHANNELS.openWorkspace),
     recover: () => ipcRenderer.invoke(EDITOR_CHANNELS.recover),
     remember: draft => ipcRenderer.invoke(EDITOR_CHANNELS.remember, draft),
   },

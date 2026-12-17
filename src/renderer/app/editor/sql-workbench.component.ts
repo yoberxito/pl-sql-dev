@@ -7,7 +7,7 @@ import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js';
 import type { ConnectionProfile } from '../../../shared/connections';
 import type { CompilePhase, PlsqlDiagnostic, PlsqlRef, PlsqlSource, PlsqlTab } from '../../../shared/plsql';
 import type { SqlSource } from '../../../shared/execution';
-import type { EditorDraft, SqlFile, TabDraft } from '../../../shared/editor';
+import type { EditorApi, EditorDraft, RecentSqlFile, SqlFile, TabDraft } from '../../../shared/editor';
 import { formatOracleSql, oracleLanguageId, registerOracleLanguage } from './oracle-language';
 import { ExecutionActivity } from '../execution/execution-activity';
 import { findPackageRoutine, packageDeclarations, packageExecutionText, packageRoutines, type PackageDeclaration, type PackagePart,
@@ -29,6 +29,7 @@ import {
 interface WorkbenchTab {
   id: number;
   file?: SqlFile;
+  suggestedName?: string;
   plsql?: PlsqlTab;
   diagnostics: PlsqlDiagnostic[];
   oracleStatus?: string;
@@ -95,6 +96,9 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
     }).filter(group => group.routines.length);
   });
   readonly plsqlActive = computed(() => !!this.activeTab()?.plsql);
+  readonly localPackageActive = computed(() => this.isPackageFile(this.activeTab()));
+  readonly hasUnsavedFiles = computed(() => this.tabs().some(tab => tab.dirty && !tab.plsql));
+  readonly recentFiles = signal<RecentSqlFile[]>([]);
   readonly status = signal('');
   readonly preferences = signal(readShortcuts());
   readonly shortcutDraft = signal(defaultShortcuts());
@@ -165,6 +169,21 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
     return { ...source(model.getValue(), model.getOffsetAt(position)), mode: script ? 'script' : 'current', firstLine: 1 };
   }
 
+  executionLocation(): { tabId: number; version: number } | undefined {
+    const tab = this.activeTab();
+    return tab && { tabId: tab.id, version: tab.model.getVersionId() };
+  }
+
+  canRevealExecutionLine(location: { tabId: number; version: number } | undefined): boolean {
+    return !!location && this.tabs().some(tab => tab.id === location.tabId && tab.model.getVersionId() === location.version);
+  }
+
+  revealExecutionLine(location: { tabId: number; version: number } | undefined, line: number, column: number): void {
+    if (!location || !this.canRevealExecutionLine(location)) return;
+    this.select(location.tabId);
+    this.reveal(line, column);
+  }
+
   packagePartLabel(kind: PackagePart): string {
     return kind === 'spec' ? 'Especificación' : 'Cuerpo';
   }
@@ -202,7 +221,7 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
   }
 
   private isPackageFile(tab?: WorkbenchTab): boolean {
-    return !!tab?.file?.name.toLowerCase().endsWith('.pck');
+    return !!(tab?.file?.name ?? tab?.suggestedName)?.toLowerCase().endsWith('.pck');
   }
 
   private packageKey(tab: WorkbenchTab): string | undefined {
@@ -295,9 +314,13 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
   }
 
   askCompile(): void {
-    const tab = this.current()?.plsql;
-    if (!tab?.editable || this.busy() || !this.connected(tab.profile)) return;
+    if (!this.canCompile()) return;
     this.compileDialog().nativeElement.showModal();
+  }
+
+  canCompile(): boolean {
+    const tab = this.current()?.plsql;
+    return !!tab?.editable && !this.busy() && this.connected(tab.profile);
   }
 
   async compile(): Promise<void> {
@@ -427,9 +450,9 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  newTab(text = ''): void {
+  newTab(text = '', suggestedName?: string): void {
     if (!this.ready() || !this.checkTabLimit()) return;
-    const tab = this.createTab({ id: this.nextId++, text, dirty: !!text, line: 1, column: 1 });
+    const tab = this.createTab({ id: this.nextId++, text, suggestedName, dirty: !!text, line: 1, column: 1 });
     this.tabs.update(tabs => [...tabs, tab]);
     this.select(tab.id, true);
   }
@@ -439,7 +462,7 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
       const name = `${tab.plsql.object.owner}.${tab.plsql.object.name}`;
       return this.packageKey(tab) === undefined ? `${name} · ${tab.plsql.object.kind}` : name;
     }
-    return tab.file?.name ?? `consulta_${tab.id}.sql`;
+    return tab.file?.name ?? tab.suggestedName ?? `consulta_${tab.id}.sql`;
   }
 
   tabDirty(tab: WorkbenchTab): boolean {
@@ -492,6 +515,19 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
     if (tab) this.close(tab);
   }
 
+  closeAll(): void {
+    const tabs = this.tabs();
+    if (this.busy() || !tabs.length) return;
+    if (tabs.some(tab => tab.dirty) && !window.confirm('¿Cerrar todas las pestañas? Hay cambios sin guardar.')) return;
+    const active = this.current();
+    const ordered = active ? [...tabs.filter(tab => tab !== active), active] : tabs;
+    this.rememberClosed(ordered);
+    this.select(0);
+    this.tabs.set([]);
+    for (const tab of tabs) this.disposeTab(tab);
+    this.flushRecovery();
+  }
+
   close(tab: WorkbenchTab): void {
     if (this.busy()) return;
     const key = this.tabKey(tab);
@@ -499,8 +535,7 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
     const previous = this.tabs();
     const position = this.visibleTabs().findIndex(item => this.tabKey(item) === key);
     const group = previous.filter(item => this.tabKey(item) === key);
-    this.closed.push([...group.filter(item => item !== tab), tab].map(item => this.tabDraft(item)));
-    if (this.closed.length > 6) this.closed.shift();
+    this.rememberClosed([...group.filter(item => item !== tab), tab]);
     const active = group.some(item => item.id === this.activeId());
     this.tabs.set(previous.filter(item => this.tabKey(item) !== key));
     if (active) {
@@ -590,7 +625,7 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
   private createTab(draft: TabDraft): WorkbenchTab {
     const model = monaco.editor.createModel(draft.text, oracleLanguageId, monaco.Uri.parse(`inmemory://sql-studio/${draft.id}.sql`));
     const tab: WorkbenchTab = {
-      id: draft.id, file: draft.file, plsql: draft.plsql, diagnostics: [], model, dirty: draft.dirty,
+      id: draft.id, file: draft.file, suggestedName: draft.suggestedName, plsql: draft.plsql, diagnostics: [], model, dirty: draft.dirty,
       savedVersion: draft.dirty ? undefined : model.getAlternativeVersionId(),
       position: { line: draft.line, column: draft.column },
       subscription: model.onDidChangeContent(() => {
@@ -648,12 +683,22 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
     this.select(restored.at(-1)!.id, true);
   }
 
-  private async openFile(): Promise<void> {
+  private rememberClosed(tabs: WorkbenchTab[]): void {
+    this.closed.push(tabs.map(tab => this.tabDraft(tab)));
+    if (this.closed.length > 6) this.closed.shift();
+  }
+
+  async refreshRecentFiles(): Promise<void> {
+    const result = await window.sqlStudio?.editor.recent().catch(() => undefined);
+    if (result?.ok) this.recentFiles.set(result.value);
+  }
+
+  async openFile(recentId?: string): Promise<void> {
     const api = window.sqlStudio?.editor;
     if (!api || !this.ready() || this.busy()) return;
     this.busy.set(true);
     try {
-      const result = await api.open();
+      const result = await (recentId ? api.openRecent(recentId) : api.open());
       if (!result.ok) { this.status.set(result.message); return; }
       if (!result.value) return;
       const { file, text } = result.value;
@@ -686,31 +731,91 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
     const api = window.sqlStudio?.editor;
     const tab = this.current();
     if (!api || !tab || this.busy()) return;
-    const text = tab.model.getValue();
-    const version = tab.model.getAlternativeVersionId();
     this.busy.set(true);
     try {
-      const target = tab.plsql ? `${tab.plsql.object.name.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 110)}.sql` : this.name(tab);
-      const result = !as && tab.file && !tab.plsql ? await api.save(tab.file, text) : await api.saveAs(target, text);
-      if (!result.ok) { this.status.set(result.message); return; }
-      if (!result.value) return;
-      if (tab.plsql) {
-        this.status.set(`Copia guardada: ${result.value.name}`);
-        return;
-      }
-      tab.file = result.value;
-      this.refreshPackageOutline(tab);
-      tab.savedVersion = version;
-      tab.dirty = tab.model.getAlternativeVersionId() !== version;
-      this.tabs.update(tabs => [...tabs]);
-      this.flushRecovery();
-      this.status.set(`Guardado: ${tab.file.name}`);
+      await this.persistFile(api, tab, as);
     } catch {
       this.status.set('No se pudo guardar el archivo SQL.');
     } finally {
       this.busy.set(false);
       this.applyReadOnly();
     }
+  }
+
+  async saveAll(): Promise<void> {
+    const api = window.sqlStudio?.editor;
+    if (!api || this.busy()) return;
+    const pending = this.tabs().filter(tab => tab.dirty && !tab.plsql);
+    this.busy.set(true);
+    try {
+      for (const tab of pending) {
+        if (!(await this.persistFile(api, tab, false))) return;
+      }
+      this.status.set(`${pending.length} archivos guardados`);
+    } catch {
+      this.status.set('No se pudieron guardar todos los archivos SQL.');
+    } finally {
+      this.busy.set(false);
+      this.applyReadOnly();
+    }
+  }
+
+  async saveWorkspace(): Promise<void> {
+    const api = window.sqlStudio?.editor;
+    if (!api || this.busy() || !this.tabs().length) return;
+    this.busy.set(true);
+    try {
+      const result = await api.saveWorkspace(this.snapshot());
+      if (!result.ok) this.status.set(result.message);
+      else if (result.value) this.status.set(`Plan guardado: ${result.value}`);
+    } catch {
+      this.status.set('No se pudo guardar el plan de trabajo.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async openWorkspace(): Promise<void> {
+    const api = window.sqlStudio?.editor;
+    if (!api || !this.ready() || this.busy()) return;
+    this.busy.set(true);
+    try {
+      const result = await api.openWorkspace();
+      if (!result.ok) { this.status.set(result.message); return; }
+      const draft = result.value;
+      if (!draft || !this.checkTabLimit(draft.tabs.length)) return;
+      if (!draft.tabs.length) { this.status.set('El plan de trabajo no contiene pestañas.'); return; }
+      const active = draft.tabs.findIndex(tab => tab.id === draft.activeId);
+      const added = draft.tabs.map(tab => this.createTab({ ...tab, id: this.nextId++ }));
+      this.tabs.update(tabs => [...tabs, ...added]);
+      this.select((added[active] ?? added[0]).id, true);
+      this.status.set(`${added.length} pestañas abiertas desde el plan de trabajo`);
+    } catch {
+      this.status.set('No se pudo abrir el plan de trabajo.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  private async persistFile(api: EditorApi, tab: WorkbenchTab, as: boolean): Promise<boolean> {
+    const text = tab.model.getValue();
+    const version = tab.model.getAlternativeVersionId();
+    const target = tab.plsql ? `${tab.plsql.object.name.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 110)}.sql` : this.name(tab);
+    const result = !as && tab.file && !tab.plsql ? await api.save(tab.file, text) : await api.saveAs(target, text);
+    if (!result.ok) { this.status.set(result.message); return false; }
+    if (!result.value) return false;
+    if (tab.plsql) {
+      this.status.set(`Copia guardada: ${result.value.name}`);
+      return true;
+    }
+    tab.file = result.value;
+    this.refreshPackageOutline(tab);
+    tab.savedVersion = version;
+    tab.dirty = tab.model.getAlternativeVersionId() !== version;
+    this.tabs.update(tabs => [...tabs]);
+    this.flushRecovery();
+    this.status.set(`Guardado: ${tab.file.name}`);
+    return true;
   }
 
   private async restore(): Promise<void> {
@@ -731,7 +836,11 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
   }
 
   private tabDraft(tab: WorkbenchTab): TabDraft {
-    return { id: tab.id, text: tab.model.getValue(), file: tab.file, plsql: tab.plsql, dirty: tab.dirty, ...tab.position };
+    return { id: tab.id, text: tab.model.getValue(), file: tab.file, suggestedName: tab.suggestedName, plsql: tab.plsql, dirty: tab.dirty, ...tab.position };
+  }
+
+  private snapshot(): EditorDraft {
+    return { tabs: this.tabs().map(tab => this.tabDraft(tab)), activeId: this.activeId() };
   }
 
   private queueRecovery(): void {
@@ -745,8 +854,7 @@ export class SqlWorkbenchComponent implements AfterViewInit, OnDestroy {
     clearTimeout(this.recoveryTimer);
     const api = window.sqlStudio?.editor;
     if (!api || !this.ready() || this.destroyed) return;
-    const draft: EditorDraft = { tabs: this.tabs().map(tab => this.tabDraft(tab)), activeId: this.activeId() };
-    void api.remember(draft).then(result => {
+    void api.remember(this.snapshot()).then(result => {
       if (!result.ok) this.status.set(result.message);
     }).catch(() => this.status.set('No se pudo guardar la sesión del editor.'));
   }

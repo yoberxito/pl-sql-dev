@@ -1,5 +1,12 @@
 # Notas de versión
 
+## SQL Studio 0.2.9
+
+- **Archivo → Nuevo** abre plantillas editables para programas PL/SQL, fuentes Java, prueba PL/SQL, scripts y objetos Oracle. También da acceso al plan de ejecución de la consulta activa.
+- Añade archivos recientes, guardado y cierre de varias pestañas y planes de trabajo portátiles `.sqlwork`.
+- El explorador incluye vistas materializadas, tipos, fuentes Java, directorios, librerías y objetos del Scheduler. El menú de una tabla muestra el diagrama de sus claves foráneas visibles.
+- En un `.pck`, **▶ Compilar paquete** procesa las definiciones en el orden del archivo. Si Oracle informa un error de compilación, detiene el script. El registro de Mensajes permite ir a la ubicación original del error.
+
 ## SQL Studio 0.2.8
 
 - Muestra la preparación del SQL, el progreso por etapas de compilación y el registro en vivo de las sentencias.

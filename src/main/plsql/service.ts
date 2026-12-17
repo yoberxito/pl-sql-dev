@@ -9,7 +9,7 @@ import type { GridConstants } from '../grid/values';
 import { compileDefinition, definitionHeader, packageDefinitionRef, revision } from './definition';
 import { packageRoutines } from '../../shared/oracle-routines';
 import * as queries from './queries';
-import { oracleMessage } from '../errors';
+import { oracleCompilationError, oracleMessage } from '../errors';
 import { captureOutput, type OutputConstants } from '../tools/output';
 import { compileCall, scalarTypes } from './routine';
 
@@ -33,7 +33,7 @@ export class PlsqlService {
     return this.use(profile, session => this.readSource(session, ref));
   }
 
-  async packageDiagnostics(session: OracleSession, sql: string): Promise<{ objectLabel: string; diagnostics: PlsqlDiagnostic[] } | undefined> {
+  async packageDiagnostics(session: OracleSession, sql: string, line: number): Promise<{ objectLabel: string; diagnostics: PlsqlDiagnostic[] } | undefined> {
     const target = packageDefinitionRef(sql);
     if (!target) return undefined;
     const schema = target.owner ? undefined : await session.execute<[string]>(
@@ -42,12 +42,14 @@ export class PlsqlService {
     );
     const owner = target.owner ?? schema?.rows?.[0]?.[0];
     if (!owner) return undefined;
-    const ref = { ...target, owner };
+    const ref = { owner, name: target.name, kind: target.kind };
     const objectLabel = `${owner}.${target.name} · ${target.kind === 'PACKAGE BODY' ? 'Cuerpo' : 'Especificación'}`;
     const diagnostics = await this.rows<PlsqlDiagnostic>(session, queries.errors, ref, 2000);
     if (!diagnostics.length) return { objectLabel, diagnostics };
     const source = await this.readSource(session, ref, false).catch(() => undefined);
-    return { objectLabel, diagnostics: source?.editable ? labelNearbyRoutines(source.source, diagnostics) : diagnostics };
+    const labeled = source?.editable ? labelNearbyRoutines(source.source, diagnostics) : diagnostics;
+    return { objectLabel, diagnostics: labeled.map(item => item.line > 0
+      ? { ...item, editorLine: line + target.lineOffset + item.line - 1 } : item) };
   }
 
   compile(profile: string, ref: PlsqlRef, saved: string, text: string, confirmed: boolean,
@@ -72,7 +74,7 @@ export class PlsqlService {
       try {
         await session.execute(sql, {}, this.options(1));
       } catch (error) {
-        if (oracleErrorCode(error) !== 'ORA-24344') {
+        if (!oracleCompilationError(error)) {
           return { elapsedMs: elapsed(started), error: oracleMessage(error) };
         }
       }

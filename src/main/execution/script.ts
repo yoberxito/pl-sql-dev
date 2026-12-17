@@ -117,6 +117,8 @@ function mode(words: string[]): 'sql' | 'block' | 'with-block' {
   if (first !== 'CREATE') return 'sql';
   let index = second === 'OR' && words[2] === 'REPLACE' ? 3 : 1;
   if (words[index] === 'EDITIONABLE' || words[index] === 'NONEDITIONABLE') index++;
+  if (words[index] === 'AND' && (words[index + 1] === 'COMPILE' || words[index + 1] === 'RESOLVE')) index += 2;
+  if (words[index] === 'JAVA' && words[index + 1] === 'SOURCE') return 'block';
   if (words[index] === 'TYPE') return words[index + 1] === 'BODY' ? 'block' : 'sql';
   return blockObjects.has(words[index]) ? 'block' : 'sql';
 }

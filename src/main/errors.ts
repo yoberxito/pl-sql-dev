@@ -23,6 +23,11 @@ export function describeOracleError(error: unknown): ConnectionError {
   return new ConnectionError(oracleMessage(error));
 }
 
+export function oracleCompilationError(error: unknown): boolean {
+  const code = oracleErrorCode(error);
+  return code === 'ORA-24344' || code === 'NJS-700';
+}
+
 export function oracleMessage(error: unknown): string {
   if (error instanceof ConnectionError) return error.message;
   const code = oracleErrorCode(error);
@@ -49,6 +54,7 @@ export function oracleMessage(error: unknown): string {
     'ORA-12541': 'No se encontró un listener Oracle en el host y puerto indicados.',
     'ORA-28000': 'La cuenta Oracle está bloqueada.',
     'ORA-24344': 'Oracle recibió la definición con errores de compilación.',
+    'NJS-700': 'Oracle recibió la definición con errores de compilación.',
   };
   const message = code ? explanations[code] ?? 'Falló la operación con Oracle.' : 'Falló la operación con Oracle.';
   return code ? `${code}: ${message}` : message;

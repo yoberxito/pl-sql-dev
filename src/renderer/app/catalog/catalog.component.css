@@ -101,6 +101,10 @@ dialog::backdrop { background: #070b16a0; }
 .inspection-actions button:hover { background: var(--hover); }
 .inspection-actions .accent { background: var(--accent-surface); color: var(--accent); }
 .table-scroll { overflow: auto; border: 1px solid var(--border); border-radius: 5px; }
+.relation-diagram { display: grid; gap: 12px; }
+.relation { overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+.relation h3 { margin: 8px 9px; }
+.relation td span { color: var(--accent); margin-inline-end: 5px; }
 table { border-collapse: collapse; width: 100%; font-size: 12px; }
 th, td { padding: 6px 9px; text-align: start; white-space: nowrap; }
 th { background: var(--surface-raised); color: var(--muted); }

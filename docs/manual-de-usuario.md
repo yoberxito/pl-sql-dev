@@ -11,7 +11,17 @@
 
 En **Objetos**, expande un esquema para explorar tablas, vistas, paquetes, procedimientos y otros objetos. Desde su menú puedes describir el objeto y generar su DDL si la sesión tiene permiso. **Herramientas → Búsqueda global** busca por nombre o por línea en el código fuente visible.
 
-En un programa PL/SQL, abre el código desde el menú del objeto. Los paquetes ofrecen pestañas independientes para la especificación y el cuerpo. Pulsa **Compilar objeto** y selecciona un diagnóstico para ir a su línea y columna. Con **Ejecutar procedimiento…** puedes proporcionar parámetros escalares IN e IN OUT y revisar los valores OUT.
+En un programa PL/SQL, abre el código desde el menú del objeto. En un paquete puedes alternar entre **Especificación** y **Cuerpo** en la misma pestaña. Pulsa **▶ Compilar objeto** para compilar la sección activa y selecciona un diagnóstico para ir a su línea y columna. Con **Ejecutar procedimiento…** puedes proporcionar parámetros escalares IN e IN OUT y revisar los valores OUT.
+
+Para un archivo `.pck` local, abre **Archivo → Abrir**, elige la sesión y pulsa **▶ Compilar paquete**. Guarda la especificación primero y el cuerpo después en el archivo. Usa `/` en una línea aparte al final de cada definición. El registro de **Mensajes** muestra el resultado de cada definición y detiene el script tras el primer fallo de compilación. Haz clic en la línea del diagnóstico para localizar el error. El progreso indica cuántas definiciones terminaron. Oracle compila cada definición completa, incluidas las rutinas que contiene.
+
+Desde el menú contextual de una tabla, **Diagrama de relaciones** muestra sus claves foráneas con las columnas de destino visibles para tu sesión.
+
+## Crea archivos y planes de trabajo
+
+- **Archivo → Nuevo** abre consultas, pruebas PL/SQL, scripts y plantillas para programas y objetos Oracle. Revisa los nombres, la versión del servidor y los permisos de la sesión antes de ejecutar el código de ejemplo.
+- **Archivo → Archivos recientes** reabre archivos `.sql` y `.pck`. **Guardar todos los archivos** guarda los borradores locales y pide un destino para cada archivo nuevo. Los objetos conectados se actualizan con **Compilar objeto**.
+- **Archivo → Plan de trabajo** guarda las pestañas y sus posiciones en un archivo `.sqlwork`. Al abrirlo se crean copias editables junto a las pestañas abiertas. El plan contiene los textos SQL y PL/SQL, sin conexiones activas ni rutas autorizadas para sobrescribir los archivos originales.
 
 ## Edita datos y transfiere archivos
 

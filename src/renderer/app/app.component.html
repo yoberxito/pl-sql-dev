@@ -11,15 +11,56 @@
     <button type="button" [matMenuTriggerFor]="toolsMenu">Herramientas</button>
   </nav>
   <mat-menu #fileMenu="matMenu">
-    @for (shortcut of workbench.shortcutActions.slice(0, 4); track shortcut.id) {
+    <button mat-menu-item [matMenuTriggerFor]="newMenu" [disabled]="!workbench.ready()">Nuevo</button>
+    @for (shortcut of workbench.shortcutActions.slice(1, 4); track shortcut.id) {
       <button mat-menu-item (click)="workbench.action(shortcut.id)"
         [disabled]="!workbench.ready() || ((shortcut.id === 'save' || shortcut.id === 'saveAs') && !workbench.activeId())">
         {{ shortcut.label }} <kbd>{{ workbench.shortcutLabel(workbench.preferences()[shortcut.id]) }}</kbd>
       </button>
     }
+    <button mat-menu-item [matMenuTriggerFor]="recentMenu" [disabled]="workbench.busy()" (menuOpened)="workbench.refreshRecentFiles()">Archivos recientes</button>
+    <button mat-menu-item [disabled]="!workbench.hasUnsavedFiles() || workbench.busy()" (click)="workbench.saveAll()">Guardar todos los archivos</button>
+    <button mat-menu-item [matMenuTriggerFor]="workspaceMenu" [disabled]="!workbench.ready() || workbench.busy()">Plan de trabajo</button>
     <button mat-menu-item [disabled]="!activeConnections() || execution.busy()" (click)="importWizard.show(editorConnection())">Importar Excel o CSV…</button>
     <button mat-menu-item [disabled]="!workbench.activeId()" (click)="workbench.closeActive()">Cerrar pestaña</button>
+    <button mat-menu-item [disabled]="!workbench.activeId() || workbench.busy()" (click)="workbench.closeAll()">Cerrar todas las pestañas</button>
     <button mat-menu-item (click)="workbench.action('reopen')">Reabrir pestaña cerrada</button>
+  </mat-menu>
+  <mat-menu #newMenu="matMenu">
+    <button mat-menu-item (click)="workbench.newTab()">Consulta SQL <kbd>{{ workbench.shortcutLabel(workbench.preferences().new) }}</kbd></button>
+    <button mat-menu-item [matMenuTriggerFor]="programMenu">Programa</button>
+    <button mat-menu-item (click)="execution.captureOutput.set(true); workbench.newTab(testTemplate.sql, testTemplate.name)">{{ testTemplate.label }}</button>
+    <button mat-menu-item (click)="workbench.newTab(commandTemplate.sql, commandTemplate.name)">{{ commandTemplate.label }}</button>
+    <button mat-menu-item [disabled]="!editorConnection() || !workbench.activeId() || workbench.plsqlActive() || execution.busy()"
+      (click)="advanced.show('explain', editorConnection(), workbench.executionSource(false))">Plan de ejecución…</button>
+    <button mat-menu-item [matMenuTriggerFor]="objectsMenu">Objeto Oracle</button>
+    <button mat-menu-item [matMenuTriggerFor]="adminMenu">Administración de Oracle</button>
+  </mat-menu>
+  <mat-menu #programMenu="matMenu">
+    @for (item of programTemplates; track item.name) {
+      <button mat-menu-item (click)="workbench.newTab(item.sql, item.name)">{{ item.label }}</button>
+    }
+  </mat-menu>
+  <mat-menu #objectsMenu="matMenu">
+    @for (item of objectTemplates; track item.name) {
+      <button mat-menu-item (click)="workbench.newTab(item.sql, item.name)">{{ item.label }}</button>
+    }
+  </mat-menu>
+  <mat-menu #adminMenu="matMenu">
+    @for (item of adminTemplates; track item.name) {
+      <button mat-menu-item (click)="workbench.newTab(item.sql, item.name)">{{ item.label }}</button>
+    }
+  </mat-menu>
+  <mat-menu #recentMenu="matMenu">
+    @for (file of workbench.recentFiles(); track file.id) {
+      <button mat-menu-item [title]="file.directory" (click)="workbench.openFile(file.id)">{{ file.name }}</button>
+    } @empty {
+      <button mat-menu-item disabled>Sin archivos recientes</button>
+    }
+  </mat-menu>
+  <mat-menu #workspaceMenu="matMenu">
+    <button mat-menu-item (click)="workbench.openWorkspace()">Abrir plan de trabajo…</button>
+    <button mat-menu-item [disabled]="!workbench.activeId()" (click)="workbench.saveWorkspace()">Guardar plan de trabajo…</button>
   </mat-menu>
   <mat-menu #editMenu="matMenu">
     @for (shortcut of workbench.shortcutActions.slice(4, 8); track shortcut.id) {
@@ -63,9 +104,10 @@
     <lucide-icon name="file-plus-2" [size]="16" aria-hidden="true" /> Nueva consulta
   </button>
   <span class="toolbar-divider" aria-hidden="true"></span>
-  <button class="run" type="button" [disabled]="!editorConnection() || !workbench.activeId() || workbench.plsqlActive() || execution.busy()"
-    title="Ejecutar selección o sentencia bajo el cursor" (click)="runSql(workbench, false, executionDialog)">
-    <lucide-icon name="play" [size]="15" aria-hidden="true" /> Ejecutar
+  <button class="run" type="button" [disabled]="!workbench.activeId() || execution.busy() || workbench.busy() || (workbench.plsqlActive() ? !workbench.canCompile() : !editorConnection())"
+    [title]="workbench.plsqlActive() ? 'Compilar el objeto activo en Oracle' : workbench.localPackageActive() ? 'Compilar el archivo de paquete completo en Oracle' : 'Ejecutar selección o sentencia bajo el cursor'"
+    (click)="play(workbench, executionDialog)">
+    <lucide-icon name="play" [size]="15" aria-hidden="true" /> {{ workbench.plsqlActive() ? 'Compilar objeto' : workbench.localPackageActive() ? 'Compilar paquete' : 'Ejecutar' }}
   </button>
   <button class="icon-button" type="button" aria-label="Ejecutar script" title="Ejecutar script"
     [disabled]="!editorConnection() || !workbench.activeId() || workbench.plsqlActive() || execution.busy()" (click)="runSql(workbench, true, executionDialog)">
@@ -195,7 +237,14 @@
                       <ul class="statement-diagnostics">
                         @for (item of statement.diagnostics; track $index) {
                           <li [class.failed]="item.severity === 'ERROR'">
-                            <strong>{{ item.severity === 'ERROR' ? 'Error' : 'Aviso' }}@if (item.line) { · {{ item.line }}:{{ item.column }} }</strong>
+                            <strong>{{ item.severity === 'ERROR' ? 'Error' : 'Aviso' }}</strong>
+                            @if (item.editorLine && workbench.canRevealExecutionLine(executionLocation())) {
+                              <button class="diagnostic-location" type="button" (click)="workbench.revealExecutionLine(executionLocation(), item.editorLine, item.column)">
+                                Línea {{ item.editorLine }}, col. {{ item.column }}
+                              </button>
+                            } @else if (item.editorLine || item.line) {
+                              <span> · Línea {{ item.editorLine || item.line }}, col. {{ item.column }}</span>
+                            }
                             @if (item.nearbyRoutine) { <span> · Cerca de {{ item.nearbyRoutine }}</span> }
                             <pre>{{ item.message }}</pre>
                           </li>
@@ -206,6 +255,9 @@
                   </li>
                 }
               </ol>
+              @if (run && !run.cancelled && run.statements.at(-1)?.status === 'error' && (execution.progress()?.total ?? 0) > run.statements.length) {
+                <p class="execution-stopped" role="status">Ejecución detenida. Sentencias pendientes sin ejecutar: {{ (execution.progress()?.total ?? 0) - run.statements.length }}.</p>
+              }
             } @else if (run) {
               @if (output() === 'dbms' && run.output; as buffer) {
                 <sql-studio-dbms-output [buffer]="buffer" />
@@ -273,6 +325,7 @@
               {{ activity.progress.completed }} de {{ activity.progress.total }} sentencias · {{ executionActivity.meter()?.percent }} % · lín. {{ activity.progress.line }}
             } @else if (activity.progress) { Esperando a Oracle · lín. {{ activity.progress.line }} }
             @else { En ejecución… }
+            @if (!activity.cancelling && activity.progress?.label; as label) { · {{ label }} }
           }
         }
       </span>

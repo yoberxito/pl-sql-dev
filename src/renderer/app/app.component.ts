@@ -14,6 +14,7 @@ import { ResultGridComponent } from './grid/result-grid.component';
 import { ExecutionUi } from './execution/execution-ui';
 import { ExecutionActivity } from './execution/execution-activity';
 import { SqlWorkbenchComponent } from './editor/sql-workbench.component';
+import { adminTemplates, commandTemplate, objectTemplates, programTemplates, testTemplate } from './editor/oracle-templates';
 import { ConnectionsComponent } from './connections/connections.component';
 import {
   clampPanelSize, defaultLayout, panelLimits, readLayout, saveLayout,
@@ -52,6 +53,12 @@ export class AppComponent implements OnInit {
   readonly tableBrowse = signal<{ profile: string; table: TableRef } | undefined>(undefined);
   private readonly resultGrid = viewChild(ResultGridComponent);
   readonly editorConnection = signal<string | undefined>(undefined);
+  readonly executionLocation = signal<ReturnType<SqlWorkbenchComponent['executionLocation']>>(undefined);
+  readonly programTemplates = programTemplates;
+  readonly objectTemplates = objectTemplates;
+  readonly adminTemplates = adminTemplates;
+  readonly testTemplate = testTemplate;
+  readonly commandTemplate = commandTemplate;
   productionTarget(workbench: SqlWorkbenchComponent): ConnectionProfile | undefined {
     const id = workbench.activeTab()?.plsql?.profile ?? this.editorConnection();
     return this.connectedProfiles().find(profile => profile.id === id && profile.production);
@@ -86,10 +93,16 @@ export class AppComponent implements OnInit {
     }
   }
 
+  play(workbench: SqlWorkbenchComponent, dialog: HTMLDialogElement): void {
+    if (workbench.plsqlActive()) workbench.askCompile();
+    else void this.runSql(workbench, workbench.localPackageActive(), dialog);
+  }
+
   async runSql(workbench: SqlWorkbenchComponent, script: boolean, dialog: HTMLDialogElement): Promise<void> {
     const profile = this.connectionProfiles().find(item => item.id === this.editorConnection() && item.connected);
     const source = workbench.executionSource(script);
     if (!profile || !source || !this.leaveGrid()) return;
+    this.executionLocation.set(workbench.executionLocation());
     this.tableBrowse.set(undefined);
     this.showResults();
     if (await this.execution.prepare(profile.id, this.profileName(profile.id) ?? profile.name, source)) dialog.showModal();

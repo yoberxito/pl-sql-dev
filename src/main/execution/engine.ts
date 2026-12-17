@@ -6,10 +6,11 @@ import type {
 } from '../../shared/execution';
 import type { ConnectionManager } from '../connections/connection-manager';
 import { closeResultSets, oracleErrorCode, type OracleBinds, type OracleExecuteResult, type OracleSession } from '../connections/oracle-driver';
-import { ConnectionError, oracleMessage } from '../errors';
+import { ConnectionError, oracleCompilationError, oracleMessage } from '../errors';
 import { isLob, readLob, lobLimit } from '../grid/values';
 import type { TableEditor } from '../grid/table-editor';
 import type { PlsqlService } from '../plsql/service';
+import { packageDefinitionRef } from '../plsql/definition';
 import { lockedSelectTable, simpleSelectTable } from '../grid/table-ref';
 import { parseSource, type Statement } from './script';
 import type { QueryLibrary } from '../tools/library';
@@ -195,7 +196,9 @@ export class SqlEngine {
     for (const statement of script) {
       if (job.cancelled) break;
       const previous = results.length;
-      job.progress?.({ completed: results.length, total: script.length, line: statement.line });
+      const definition = statement.verb === 'CREATE' ? packageDefinitionRef(statement.text) : undefined;
+      const label = definition ? `${definition.name} · ${definition.kind === 'PACKAGE' ? 'Especificación' : 'Cuerpo'}` : undefined;
+      job.progress?.({ completed: results.length, total: script.length, line: statement.line, label });
       const time = performance.now();
       const info = { line: statement.line, verb: statement.verb, implicitCommit: statement.implicitCommit };
       const maxRows = Math.max(1, Math.min(budget.rows, rowLimit) + 1);
@@ -214,19 +217,19 @@ export class SqlEngine {
           break;
         }
         const streamProfile = script.length === 1 && statement.verb === 'SELECT' ? profileId : undefined;
-        const preview = await this.fetchStatement(session, statement, binds, job, budget, maxRows, streamProfile);
+        const { warning, ...preview } = await this.fetchStatement(session, statement, binds, job, budget, maxRows, streamProfile);
         if (job.cancelled) {
           results.push({ ...info, elapsedMs: elapsed(time), status: 'cancelled' });
           break;
         }
-        const diagnostics = statement.verb === 'CREATE' && this.plsql
-          ? await this.readPackageDiagnostics(session, job, statement.text) : undefined;
-        const hasErrors = diagnostics?.diagnostics.some(item => item.severity === 'ERROR');
+        const diagnostics = definition && this.plsql
+          ? await this.readPackageDiagnostics(session, job, statement) : undefined;
+        const hasErrors = oracleCompilationError(warning) || diagnostics?.diagnostics.some(item => item.severity === 'ERROR');
         results.push({
           ...info, ...preview, ...diagnostics,
           table: preview.columns && !job.cancelled ? await this.tableRef(session, statement.text) : undefined, elapsedMs: elapsed(time),
           status: job.cancelled ? 'cancelled' : hasErrors ? 'error' : 'ok',
-          message: preview.message,
+          message: warning ? oracleMessage(warning) : undefined,
           readOnlyReason: locked ? 'Oracle no proporcionó una tabla local con clave primaria o ROWID verificable.' : undefined,
         });
         if (hasErrors) break;
@@ -234,8 +237,8 @@ export class SqlEngine {
         job.session = undefined;
         const cancelled = oracleErrorCode(error) === 'ORA-01013';
         job.cancelled ||= cancelled;
-        const diagnostics = !cancelled && oracleErrorCode(error) === 'ORA-24344'
-          ? await this.readPackageDiagnostics(session, job, statement.text) : undefined;
+        const diagnostics = !cancelled && definition && oracleCompilationError(error)
+          ? await this.readPackageDiagnostics(session, job, statement) : undefined;
         results.push({ ...info, ...diagnostics, elapsedMs: elapsed(time), status: cancelled ? 'cancelled' : 'error', message: oracleMessage(error) });
         break;
       } finally {
@@ -244,7 +247,7 @@ export class SqlEngine {
         const finished = results.length > previous ? results.at(-1) : undefined;
         if (finished && job.progress) {
           const { line, verb, status, elapsedMs, message, implicitCommit, diagnostics, objectLabel } = finished;
-          job.progress({ completed: results.length, total: script.length, line,
+          job.progress({ completed: results.length, total: script.length, line, label,
             finished: { line, verb, status, elapsedMs, message, implicitCommit, diagnostics, objectLabel } });
         }
       }
@@ -252,11 +255,11 @@ export class SqlEngine {
     return { elapsedMs: elapsed(started), statements: results, cancelled: job.cancelled };
   }
 
-  private async readPackageDiagnostics(session: OracleSession, job: Job, sql: string) {
+  private async readPackageDiagnostics(session: OracleSession, job: Job, statement: Statement) {
     if (!this.plsql || job.cancelled) return undefined;
     try {
       const plsql = this.plsql;
-      return await this.call(session, job, () => plsql.packageDiagnostics(session, sql));
+      return await this.call(session, job, () => plsql.packageDiagnostics(session, statement.text, statement.line));
     } catch {
       return undefined;
     }
@@ -279,13 +282,13 @@ export class SqlEngine {
   private async fetchStatement(
     session: OracleSession, statement: Statement, binds: OracleBinds, job: Job, budget: PreviewBudget, maxRows: number,
     streamProfile?: string,
-  ): Promise<Pick<StatementResult, 'columns' | 'rows' | 'rowsAffected' | 'truncated' | 'outBinds' | 'cursorId' | 'message'>> {
+  ): Promise<Pick<StatementResult, 'columns' | 'rows' | 'rowsAffected' | 'truncated' | 'outBinds' | 'cursorId'> & { warning?: unknown }> {
     const result = await this.call(session, job, () => session.execute<unknown[]>(statement.text, binds, {
       autoCommit: false, outFormat: this.constants.OUT_FORMAT_ARRAY, maxRows,
       resultSet: true, fetchArraySize: batchSize, prefetchRows: 0,
     }));
     const cursor = result.resultSet;
-    const message = result.warning ? oracleMessage(result.warning) : undefined;
+    const warning = result.warning;
     if (cursor && streamProfile && result.metaData && !result.implicitResults?.length) {
       const reader = new ResultCursor(cursor, async rows => (await summarize({ metaData: result.metaData, rows },
         { rows: rows.length, characters: Infinity }, rows.length)).rows ?? []);
@@ -300,14 +303,14 @@ export class SqlEngine {
           cursorId = randomUUID();
           this.results.set(cursorId, { profile: streamProfile, session, cursor: reader });
         }
-        return { rows: page.rows, columns: result.metaData.map(column => column.name), truncated: page.more, cursorId, message };
+        return { rows: page.rows, columns: result.metaData.map(column => column.name), truncated: page.more, cursorId, warning };
       } finally {
         if (!cursorId) await closeResultSets(result);
       }
     }
     try {
       if (!cursor) {
-        return { ...await summarize(result, budget, maxRows - 1), message };
+        return { ...await summarize(result, budget, maxRows - 1), warning };
       }
       const preview = await summarize({ ...result, rows: [] }, budget, maxRows - 1);
       let fetched = 0;
@@ -322,7 +325,7 @@ export class SqlEngine {
         fetched += rows.length;
         if (rows.length < count) break;
       }
-      return { ...preview, message };
+      return { ...preview, warning };
     } finally {
       await closeResultSets(result);
     }

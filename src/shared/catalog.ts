@@ -2,6 +2,7 @@ import type { ConnectionResult } from './connections';
 
 export const OBJECT_KINDS = [
   'TABLE', 'VIEW', 'PACKAGE', 'PROCEDURE', 'FUNCTION', 'SEQUENCE', 'TRIGGER', 'INDEX', 'SYNONYM',
+  'MATERIALIZED VIEW', 'TYPE', 'TYPE BODY', 'JAVA SOURCE', 'LIBRARY', 'DIRECTORY', 'CLUSTER', 'JOB', 'PROGRAM', 'SCHEDULE',
 ] as const;
 
 export type ObjectKind = typeof OBJECT_KINDS[number];

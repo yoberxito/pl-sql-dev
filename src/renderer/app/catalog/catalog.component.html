@@ -154,6 +154,7 @@
         }
       }
       @if (object.kind === 'TABLE') {
+        <button mat-menu-item (click)="inspect(object, 'relations')">Diagrama de relaciones…</button>
         <button mat-menu-item (click)="openTable.emit({ profile: selectedId(), table: { owner: object.owner, name: object.name } })">
           Editar datos de la tabla
         </button>
@@ -225,7 +226,7 @@
       <lucide-icon name="code-2" [size]="20" aria-hidden="true" />
       <div>
         <h2 id="inspection-title">{{ item.object.owner }}.{{ item.object.name }}</h2>
-        <p>{{ item.mode === 'ddl' ? 'DDL' : kindLabel(item.object.kind) }} · {{ item.description?.object?.status ?? item.object.status }}</p>
+        <p>{{ item.mode === 'ddl' ? 'DDL' : item.mode === 'relations' ? 'Claves foráneas' : kindLabel(item.object.kind) }} · {{ item.description?.object?.status ?? item.object.status }}</p>
       </div>
       <button class="icon-button" type="button" aria-label="Cerrar descripción" (click)="closeInspection()">
         <lucide-icon name="x" [size]="17" aria-hidden="true" />
@@ -238,8 +239,26 @@
         <p class="error" role="alert">{{ item.error }}</p>
       } @else if (item.ddl !== undefined) {
         <textarea class="ddl" aria-label="DDL generado" readonly spellcheck="false" [value]="item.ddl"></textarea>
+      } @else if (details && item.mode === 'relations') {
+        <div class="relation-diagram" aria-label="Diagrama de claves foráneas">
+          @for (relation of foreignKeys(details.constraints); track relation.name) {
+            <article class="relation">
+              <h3>{{ relation.name }}</h3>
+              <table>
+                <thead><tr><th>{{ details.object.owner }}.{{ details.object.name }}</th><th>{{ relation.target || 'Destino sin metadatos visibles' }}</th></tr></thead>
+                <tbody>
+                  @for (pair of relation.columns; track $index) {
+                    <tr><td>{{ pair.column ?? '—' }}</td><td><span aria-label="referencia">→</span> {{ pair.referencedColumn ?? '—' }}</td></tr>
+                  }
+                </tbody>
+              </table>
+            </article>
+          } @empty {
+            <p class="hint">Oracle no devolvió claves foráneas para esta tabla.</p>
+          }
+        </div>
       } @else if (details) {
-        @if (details.object.kind === 'TABLE' || details.object.kind === 'VIEW') {
+        @if (details.object.kind === 'TABLE' || details.object.kind === 'VIEW' || details.object.kind === 'MATERIALIZED VIEW') {
           <section aria-labelledby="columns-heading">
             <h3 id="columns-heading">Columnas</h3>
             @if (details.columns.length) {
@@ -295,7 +314,7 @@
             } @else { <p class="hint">Sin índices visibles.</p> }
           </section>
         }
-        @if (details.object.kind !== 'TABLE' && details.object.kind !== 'VIEW' && details.object.kind !== 'INDEX') {
+        @if (details.object.kind !== 'TABLE' && details.object.kind !== 'VIEW' && details.object.kind !== 'MATERIALIZED VIEW' && details.object.kind !== 'INDEX') {
           <dl class="object-info">
             <div><dt>Esquema</dt><dd>{{ details.object.owner }}</dd></div>
             <div><dt>Tipo</dt><dd>{{ details.object.kind }}</dd></div>
@@ -310,6 +329,8 @@
     <footer class="inspection-actions">
       @if (item.mode === 'description') {
         <button type="button" (click)="inspect(item.object, 'ddl')">Generar DDL</button>
+      } @else if (item.mode === 'relations') {
+        <button type="button" (click)="inspect(item.object, 'description')">Describir tabla</button>
       } @else if (item.ddl !== undefined) {
         <button class="accent" type="button" (click)="sendDdl(item.ddl)">Abrir en editor SQL</button>
       }

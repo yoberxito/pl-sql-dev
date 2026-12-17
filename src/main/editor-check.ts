@@ -6,6 +6,8 @@ import { BrowserWindow, type dialog } from 'electron';
 import { readLegacyRendererLayout } from './legacy-renderer-layout';
 import { SqlFiles } from './editor/files';
 import { packageDeclarations, packageExecutionText, packageRoutines } from '../renderer/app/editor/package-file';
+import { programTemplates } from '../renderer/app/editor/oracle-templates';
+import { WORKSPACE_EXTENSION } from '../shared/editor';
 import { splitScript } from './execution/script';
 
 const packageFixture = [
@@ -23,12 +25,26 @@ const packageFixture = [
 export function createEditorTestDialogs(directory: string): Pick<typeof dialog, 'showOpenDialog' | 'showSaveDialog'> {
   const source = join(directory, 'fixture.sql');
   const packagePath = join(directory, 'fixture.pck');
+  const failedPackagePath = join(directory, 'invalid.pck');
+  const workspace = join(directory, `prueba.${WORKSPACE_EXTENSION}`);
   writeFileSync(source, 'select e.employee_id from hr.employees e;');
   writeFileSync(packagePath, Buffer.from(packageFixture, 'latin1'));
+  writeFileSync(failedPackagePath, [
+    'PACKAGE HR.INVALID_PACKAGE_TEST AS PROCEDURE CALC; END;', '/',
+    'CREATE OR REPLACE', 'PACKAGE BODY HR.INVALID_PACKAGE_TEST AS', 'PROCEDURE CALC IS BEGIN',
+    '    DIAGNOSTIC_TEST;', 'END;', 'END;', '/', 'SELECT 1 FROM dual;',
+  ].join('\n'));
+  const inputs = [source, packagePath, failedPackagePath];
   let next = 0;
   return {
-    async showOpenDialog() { return { canceled: false, filePaths: [next++ === 0 ? source : packagePath] }; },
-    async showSaveDialog() { return { canceled: false, filePath: join(directory, 'saved.sql') }; },
+    async showOpenDialog(_window, options?: Electron.OpenDialogOptions) {
+      const path = options?.filters?.[0]?.extensions.includes(WORKSPACE_EXTENSION) ? workspace : inputs[Math.min(next++, inputs.length - 1)];
+      return { canceled: false, filePaths: [path] };
+    },
+    async showSaveDialog(_window, options?: Electron.SaveDialogOptions) {
+      const path = options?.filters?.[0]?.extensions.includes(WORKSPACE_EXTENSION) ? workspace : join(directory, 'saved.sql');
+      return { canceled: false, filePath: path };
+    },
   };
 }
 
@@ -42,6 +58,7 @@ export async function verifyEditor(window: BrowserWindow): Promise<void> {
   await window.loadURL(window.webContents.getURL());
   await window.webContents.executeJavaScript(`(${verifyRecoveredEditor.toString()})()`);
   await window.webContents.executeJavaScript(`(${verifyLocalPackage.toString()})()`);
+  await window.webContents.executeJavaScript(`(${verifyFileMenu.toString()})()`);
   console.log('OK: Monaco, formato, búsqueda, reemplazo, metadatos, atajos, archivos y recuperación');
 }
 
@@ -71,6 +88,8 @@ function verifyFiles(): void {
     writeFileSync(path, '\ufeffselect 1 from dual;\r\n');
     const opened = files.open(path);
     assert.equal(opened.text, 'select 1 from dual;\r\n');
+    assert.equal(files.recent()[0]?.name, 'script.sql');
+    assert.throws(() => files.openRecent(path), /autorización/);
     assert.throws(() => files.save({ ...opened.file, id: '00000000-0000-0000-0000-000000000000' }, ''), /autorización/);
     const saved = files.save(opened.file, 'select 2 from dual;\r\n');
     assert.equal(readFileSync(path, 'utf8'), '\ufeffselect 2 from dual;\r\n');
@@ -79,8 +98,16 @@ function verifyFiles(): void {
     files.remember({ activeId: 8, tabs: [{ file: saved, id: 8, dirty: true, text: 'draft', line: 2, column: 3 }] });
     const reopened = new SqlFiles(directory);
     assert.deepEqual(reopened.recover()?.tabs[0].file, saved);
+    assert.deepEqual(reopened.openRecent(saved.id).file, saved);
     reopened.save(saved, 'select 3 from dual;');
     assert.equal(readFileSync(path, 'utf8'), '\ufeffselect 3 from dual;');
+    const workspace = join(directory, 'ensayo.sqlwork');
+    files.saveWorkspace(workspace, { activeId: 8, tabs: [{ file: saved, id: 8, dirty: false, text: 'draft', line: 2, column: 3 }] });
+    assert.deepEqual(files.openWorkspace(workspace), {
+      activeId: 8, tabs: [{ suggestedName: 'script.sql', id: 8, dirty: true, text: 'draft', line: 2, column: 3 }],
+    });
+    writeFileSync(workspace, '{"version":3}');
+    assert.throws(() => files.openWorkspace(workspace), /versión incompatible/);
     const packagePath = join(directory, 'script.PCK');
     writeFileSync(packagePath, Buffer.from(packageFixture, 'latin1'));
     const openedPackage = files.open(packagePath);
@@ -102,6 +129,16 @@ function verifyFiles(): void {
     assert.equal(files.saveAs(join(directory, 'copy.pck'), updated).name, 'copy.pck');
     files.remember({ activeId: 9, tabs: [{ file: savedPackage, id: 9, dirty: false, text: updated, line: 6, column: 1 }] });
     assert.deepEqual(new SqlFiles(directory).recover()?.tabs[0].file, savedPackage);
+    assert.equal(files.recent()[0]?.name, 'copy.pck');
+    files.openRecent(openedPackage.file.id);
+    assert.equal(new SqlFiles(directory).recent()[0]?.name, 'script.PCK');
+    rmSync(packagePath);
+    assert.throws(() => files.openRecent(openedPackage.file.id), /ubicación autorizada/);
+
+    const java = programTemplates.find(template => template.name === 'fuente_java.sql')!;
+    const sql = splitScript(`${java.sql}\nSELECT 1 FROM dual;`);
+    assert.deepEqual(sql.map(statement => statement.verb), ['CREATE', 'SELECT']);
+    assert.match(sql[0].text, /return "Hola desde Oracle";/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -132,9 +169,9 @@ async function verifyLocalPackage(): Promise<void> {
   await waitFor(() => document.body.innerText.includes('Lín. 8, col. 1'), 'El desplegable no navegó a la rutina');
   if (document.querySelectorAll('.sql-tabs [role="tab"]').length !== count) throw new Error('Cambiar de sección abrió otra pestaña');
   const script = await waitFor(() => {
-    const button = document.querySelector<HTMLButtonElement>('[aria-label="Ejecutar script"]');
+    const button = document.querySelector<HTMLButtonElement>('.toolbar .run');
     return button && !button.disabled && button;
-  }, 'No se habilitó Ejecutar script para el .pck');
+  }, 'No se habilitó Compilar paquete para el .pck');
   script.click();
   const submit = await waitFor(() => document.querySelector<HTMLButtonElement>('dialog.execution-dialog[open] button[type="submit"]'),
     'La ejecución del .pck no pidió confirmar el DDL');
@@ -143,6 +180,58 @@ async function verifyLocalPackage(): Promise<void> {
   }
   submit.click();
   await waitFor(() => document.body.innerText.includes('2 completadas o intentadas'), 'El script del paquete no ejecutó las dos definiciones');
+
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'o', ctrlKey: true, cancelable: true }));
+  await waitFor(() => document.querySelector('.tab.active')?.textContent?.includes('invalid.pck'), 'No abrió el paquete con errores');
+  script.click();
+  (await waitFor(() => document.querySelector<HTMLButtonElement>('dialog.execution-dialog[open] button[type="submit"]'),
+    'No se pidió confirmación para compilar el paquete con errores')).click();
+  await waitFor(() => document.querySelector('.execution-stopped')?.textContent?.includes('1'),
+    'La compilación no mostró las sentencias omitidas después del error');
+  const entries = [...document.querySelectorAll('.execution-log > li')];
+  if (entries.length !== 2 || !entries[0].textContent?.includes('Especificación') || !entries[1].textContent?.includes('DIAGNOSTIC_TEST')) {
+    throw new Error('Se esperaba una especificación correcta seguida por el error del cuerpo');
+  }
+  (await waitFor(() => document.querySelector<HTMLButtonElement>('.statement-diagnostics .diagnostic-location'),
+    'Falta el enlace a la línea de compilación')).click();
+  await waitFor(() => document.body.innerText.includes('Lín. 6, col. 5'), 'El diagnóstico no saltó a la línea en el archivo completo');
+}
+
+async function verifyFileMenu(): Promise<void> {
+  const waitFor = async <T>(read: () => T | undefined | null | false, message: string): Promise<T> => {
+    for (let attempt = 0; attempt < 160; attempt++) {
+      const value = read();
+      if (value) return value;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error(message);
+  };
+  const button = (selector: string, label: string) => [...document.querySelectorAll<HTMLButtonElement>(selector)]
+    .find(item => item.textContent?.trim().startsWith(label));
+  const openMenu = async (label: string) => {
+    const item = await waitFor(() => button('[role="menuitem"]', label), `Falta ${label} en Archivo`);
+    item.click();
+  };
+  const archive = button('nav button', 'Archivo')!;
+  archive.click();
+  await openMenu('Nuevo');
+  await openMenu('Programa');
+  await openMenu('Paquete completo');
+  await waitFor(() => document.querySelector('.tab.active')?.textContent?.includes('paquete.pck')
+    && document.querySelector('.package-navigation')?.textContent?.includes('Especificación'), 'La plantilla no creó un paquete navegable');
+  archive.click();
+  await openMenu('Archivos recientes');
+  await openMenu('saved.sql');
+  await waitFor(() => document.querySelector('.tab.active')?.textContent?.includes('saved.sql'), 'Archivos recientes no reabrió el SQL autorizado');
+  const count = document.querySelectorAll('.sql-tabs [role="tab"]').length;
+  archive.click();
+  await openMenu('Plan de trabajo');
+  await openMenu('Guardar plan de trabajo');
+  await waitFor(() => document.querySelector('.editor-status')?.textContent?.includes('prueba.sqlwork'), 'No se guardó el plan de trabajo');
+  archive.click();
+  await openMenu('Plan de trabajo');
+  await openMenu('Abrir plan de trabajo');
+  await waitFor(() => document.querySelectorAll('.sql-tabs [role="tab"]').length === count * 2, 'El plan no recuperó las pestañas como copias');
 }
 
 async function exerciseEditor(): Promise<void> {
